@@ -133,6 +133,99 @@ test('registro da saída revalida o documento atual mesmo com a tela desatualiza
   assert.equal(atual.saidaRealEm, 'hora-servidor');
   assert.equal(atual.dataSaidaReal, '2099-08-20');
 });
+test('hora automática não sobrescreve a correção salva durante o registro da devolução', async () => {
+  const html = ler('reserva.html');
+  const trecho = html.slice(html.indexOf('  function gravarComHoraServidor('), html.indexOf('  function localizar('));
+  for (const corrigida of [false, true]) {
+    let atual = reserva({status:'Em uso'}), transacoes = 0;
+    const ref = {};
+    const contexto = {R, auth:{currentUser:{uid:'u1'}}, partesData:() => ({data:'2025-08-20', hora:'17:45'}),
+      firebase:{firestore:{FieldValue:{serverTimestamp:() => 'hora-servidor'}}},
+      fs:{runTransaction:async fn => {
+        if (++transacoes === 2 && corrigida) Object.assign(atual, {dataDevolucao:'2025-08-21', horaDevolucao:'09:30', editadoEm:'2025-08-21T10:00:00Z'});
+        return fn({get:async () => ({exists:true, data:() => atual}), update:(_ref, up) => { atual = Object.assign({}, atual, up); }});
+      }}};
+    vm.runInNewContext(trecho, contexto);
+    const final = await contexto.gravarComHoraServidor(ref, 'Em uso', {status:'Devolução informada'}, 'devolucaoEm', 'Devolucao');
+    assert.equal(atual.status, 'Devolução informada');
+    assert.equal(atual.horaDevolucao, corrigida ? '09:30' : '17:45');
+    assert.equal(final.dataDevolucao, corrigida ? '2025-08-21' : '2025-08-20');
+  }
+});
+
+test('duas sessões mostram a devolução corrigida antes da confirmação, sem mudar o período previsto', async () => {
+  const html = ler('reserva.html');
+  let atual = reserva({status:'Devolução informada', dataSaidaReal:'2025-08-20', horaSaidaReal:'08:15',
+    dataDevolucao:'2025-08-20', horaDevolucao:'17:45', criadoEm:'2025-08-19'});
+  let escutaSolicitante, escutaAdmin, clickAdmin, iniciarAdmin, confirmacoes = 0, saves = 0;
+  const avisos = [], gravacoes = [], painel = {}, campos = {};
+  const doc = () => ({id:'r1', exists:true, data:() => atual});
+  const snap = () => [doc(), {id:'r2', data:() => reserva({id:'r2', uid:'u2', placa:'OUT-1234', status:'Devolução informada'})}];
+  const publicar = up => {
+    gravacoes.push(up);
+    atual = Object.assign({}, atual, up);
+    escutaSolicitante(snap()); // A escuta do painel pode receber a atualização depois da outra sessão.
+  };
+  const ref = {get: async op => { assert.equal(op.source, 'server'); return doc(); }, update: async up => publicar(up)};
+  const banco = {runTransaction: async fn => fn({get: async () => doc(), update: (_ref, up) => publicar(up)})};
+  const elementos = Object.fromEntries(['listaMinhas','listaHistorico','hStatus','hUsuario','hDe','hAte','hResumo','hPag','hAnt','hProx'].map(id => [id,{value:''}]));
+  const solicitante = vm.createContext({R, auth:{currentUser:{uid:'u1'}}, estado:{solicitacoes:[], escutas:[], agendaCarga:{}},
+    fs:{collection: nome => nome === 'reservasVeiculos'
+      ? {onSnapshot: cb => { escutaSolicitante = cb; }}
+      : {doc: () => ({onSnapshot() {}})}},
+    COL:'reservasVeiculos', $: id => elementos[id], esc:String, atualizarCalendario() {}, window:{}});
+  vm.runInContext(html.slice(html.indexOf('  function montarMinhas()'), html.indexOf('  ["hStatus","hUsuario"')), solicitante);
+  vm.runInContext(html.slice(html.indexOf('  function escutar()'), html.indexOf('  $("btnSolicitar").onclick')) + '\nescutar();', solicitante);
+  escutaSolicitante(snap());
+
+  const base = {saidaVeiculos:[saida()], veiculos:[]};
+  const admin = vm.createContext({window:{FMReservasRegras:R}, db:base,
+    dbCloud:{...banco, collection: () => ({doc: () => ref, onSnapshot: cb => { escutaAdmin = cb; return () => {}; }})},
+    auth:{currentUser:{uid:'admin'}}, usuarioLogado:{tipo:'admin'}, location:{href:'https://frota.test/index.html'},
+    document:{getElementById: id => id === 'fmReservasPainel' || id === 'saidaVeiculos' ? painel : (campos[id] ||= {value:''}),
+      addEventListener: (_tipo, cb) => { clickAdmin = cb; }},
+    setInterval: cb => { iniciarAdmin = cb; }, alert: aviso => avisos.push(aviso),
+    confirm: txt => { confirmacoes++; assert.match(txt, /Devolução: 21\/08\/2025 09:30/); return true; },
+    editar() {}, salvarSaidaVeiculo() { saves++; base.saidaVeiculos[0].svstatus = campos.svstatus.value; }});
+  vm.runInContext(ler('reservas-aprovacao.js'), admin);
+  iniciarAdmin(); escutaAdmin(snap());
+  const clicar = (acao, dados = {}) => {
+    const botao = {getAttribute: nome => nome === 'data-acao' ? acao : 'r1', closest: () => ({
+      querySelectorAll: () => Object.entries(dados).map(([chave, value]) => ({value, getAttribute: () => chave}))})};
+    clickAdmin({target:{closest: () => botao}});
+  };
+  assert.match(elementos.listaMinhas.innerHTML, /Devolução registrada: 20\/08\/2025 17:45/);
+  clicar('editar-dev');
+  assert.match(painel.innerHTML, /data-acao="devolucao" data-id="r1" disabled/);
+  clicar('devolucao');
+  clicar('salvar-dev', {dataSaidaReal:'2025-08-20', horaSaidaReal:'08:15', dataDevolucao:'2025-08-21', horaDevolucao:'09:30'});
+  clicar('devolucao'); // Não confirma enquanto o salvamento aguarda o servidor.
+  await new Promise(setImmediate);
+  assert.deepEqual(avisos, []);
+  assert.equal(gravacoes.length, 1);
+  assert.equal(atual.uid, 'u1');
+  assert.equal(atual.status, 'Devolução informada');
+  assert.equal(saves, 0);
+  assert.equal(confirmacoes, 0);
+  assert.equal(atual.dataChegada, '2099-08-20');
+  assert.equal(atual.horaChegada, '18:00');
+  assert.match(elementos.listaMinhas.innerHTML, /Devolução registrada: 21\/08\/2025 09:30/);
+  assert.match(elementos.listaMinhas.innerHTML, /Aguardando confirmação da devolução/);
+  assert.doesNotMatch(elementos.listaMinhas.innerHTML, /17:45|data-devolver|OUT-1234/);
+  assert.match(elementos.listaHistorico.innerHTML, /Devolução registrada<\/span>21\/08\/2025 · 09:30/);
+
+  clicar('devolucao'); // O painel ainda tem 17:45 na lista local; a confirmação lê o servidor.
+  await new Promise(setImmediate);
+  assert.deepEqual(avisos, []);
+  assert.equal(confirmacoes, 1);
+  assert.equal(saves, 1);
+  assert.equal(campos.svdataChegada.value, '2025-08-21');
+  assert.equal(campos.svhoraChegada.value, '09:30');
+  assert.equal(atual.status, 'Concluída');
+  assert.match(elementos.listaMinhas.innerHTML, /Nenhuma reserva em andamento/);
+  assert.match(elementos.listaHistorico.innerHTML, /Devolução registrada<\/span>21\/08\/2025 · 09:30/);
+});
+
 test('histórico mostra 12 itens por página e reajusta ao filtrar', () => {
   const html = ler('reserva.html');
   const inicio = html.indexOf('var POR_PAGINA=12'), fim = html.indexOf('["hStatus","hUsuario","hDe","hAte"].forEach',inicio);

@@ -6,7 +6,7 @@
 (function () {
   "use strict";
   var COL = "reservasVeiculos";
-  var lista = [], zap = "", escuta = null, editandoDev = "";
+  var lista = [], zap = "", escuta = null, editandoDev = "", salvandoDev = "";
   function R() { return window.FMReservasRegras; }
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function getDb() { try { return typeof db !== "undefined" ? db : null; } catch (e) { return null; } }
@@ -51,7 +51,7 @@
       (devs.length ? '<h6 style="margin:12px 0 6px">🔁 Devoluções a confirmar <span class="badge bg-info text-dark">' + devs.length + '</span></h6><div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Nº</th><th>Motorista</th><th>Veículo</th><th>Saída real</th><th>Devolução</th><th>KM final</th><th>Endereço da devolução</th><th></th></tr></thead><tbody>' +
         devs.map(function (s) {
           return '<tr><td>' + esc(s.numeroReserva) + '</td><td>' + esc(s.solicitante) + '</td><td><b>' + esc(s.placa) + '</b></td><td>' + r.dataBR(s.dataSaidaReal) + ' ' + esc(s.horaSaidaReal) + '</td><td>' + r.dataBR(s.dataDevolucao) + ' ' + esc(s.horaDevolucao) + '</td><td>' + esc(s.kmFinal || '--') + '</td><td>' + esc(s.enderecoDevolucao || '--') + (s.latitude ? ' <a target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + esc(s.latitude) + ',' + esc(s.longitude) + '">mapa</a>' : '') + '</td>' +
-            '<td style="white-space:nowrap"><button type="button" class="btn btn-sm btn-primary" data-acao="devolucao" data-id="' + esc(s.id) + '">Confirmar devolução</button>' +
+            '<td style="white-space:nowrap"><button type="button" class="btn btn-sm btn-primary" data-acao="devolucao" data-id="' + esc(s.id) + '"' + (editandoDev === s.id ? ' disabled title="Salve ou cancele a edição antes de confirmar"' : '') + '>Confirmar devolução</button>' +
             (ehAdmin() ? ' <button type="button" class="btn btn-sm btn-outline-secondary" data-acao="editar-dev" data-id="' + esc(s.id) + '">Editar</button> <button type="button" class="btn btn-sm btn-outline-danger" data-acao="excluir-dev" data-id="' + esc(s.id) + '">Excluir</button>' : '') + '</td></tr>' +
             (editandoDev === s.id ? linhaEdicao(s) : '');
         }).join("") + '</tbody></table></div>' : '') +
@@ -62,20 +62,35 @@
   function linhaEdicao(s) {
     return '<tr class="fm-dev-edicao"><td colspan="8"><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end">' +
       CAMPOS_DEV.map(function (c) { return '<label style="font-size:12px;display:flex;flex-direction:column;gap:2px' + (c[0] === "enderecoDevolucao" ? ';flex:1 1 260px' : '') + '">' + c[1] + '<input class="form-control form-control-sm" data-dev-campo="' + c[0] + '" type="' + c[2] + '" value="' + esc(s[c[0]] || "") + '"></label>'; }).join("") +
-      '<button type="button" class="btn btn-sm btn-success" data-acao="salvar-dev" data-id="' + esc(s.id) + '">Salvar</button><button type="button" class="btn btn-sm btn-outline-secondary" data-acao="cancelar-dev">Cancelar</button></div></td></tr>';
+      '<button type="button" class="btn btn-sm btn-success" data-acao="salvar-dev" data-id="' + esc(s.id) + '"' + (salvandoDev ? ' disabled' : '') + '>Salvar</button><button type="button" class="btn btn-sm btn-outline-secondary" data-acao="cancelar-dev"' + (salvandoDev ? ' disabled' : '') + '>Cancelar</button></div></td></tr>';
   }
-  function acaoAdmin(id, acao, dados) {
+  function acaoAdmin(id, acao, dados, botao) {
     var fs = cloud(), s = lista.find(function (x) { return x.id === id; });
     var erro = R().validarAcaoAdmin(s, ehAdmin(), acao);
     if (erro) { alert(erro); return; }
+    if (!fs || salvandoDev) return;
     if (acao === "excluir" && !confirm("Excluir a devolução Nº " + (s.numeroReserva || "") + " de " + s.placa + "?\nA saída já registrada em Saída de Veículos não será apagada.")) return;
     var ref = fs.collection(COL).doc(id), quem = window.nomeUsuarioAtual ? nomeUsuarioAtual() : "", agora = new Date().toISOString();
-    fs.runTransaction(function (t) {
+    // Salvar edita apenas a devolução informada; a confirmação é uma ação separada.
+    var alteracao = acao === "excluir" ? { status: "Excluída", excluidoPor: quem, excluidoEm: agora, atualizadoEm: agora } : Object.assign({}, dados, { editadoPor: quem, editadoEm: agora, atualizadoEm: agora });
+    if (acao === "editar") { salvandoDev = id; if (botao) botao.disabled = true; }
+    return fs.runTransaction(function (t) {
       return t.get(ref).then(function (d) {
         var e = R().validarAcaoAdmin(d.exists ? d.data() : null, ehAdmin(), acao); if (e) throw new Error(e);
-        t.update(ref, acao === "excluir" ? { status: "Excluída", excluidoPor: quem, excluidoEm: agora, atualizadoEm: agora } : Object.assign({}, dados, { editadoPor: quem, editadoEm: agora, atualizadoEm: agora }));
+        t.update(ref, alteracao);
       });
-    }).then(function () { editandoDev = ""; render(); }).catch(function (e) { alert(e && e.message ? e.message : "Não foi possível concluir agora."); });
+    }).then(function () {
+      if (acao === "editar") salvandoDev = "";
+      if (editandoDev === id) editandoDev = "";
+      render();
+    }).catch(function (e) {
+      if (acao === "editar") {
+        salvandoDev = "";
+        var p = painel();
+        if (p) p.querySelectorAll('[data-acao="salvar-dev"], [data-acao="cancelar-dev"]').forEach(function (b) { b.disabled = false; });
+      }
+      alert(e && e.message ? e.message : "Não foi possível concluir agora.");
+    });
   }
 
   function pedidosHtml() {
@@ -126,10 +141,25 @@
     }).catch(function (e) { alert(e && e.message ? e.message : "Não foi possível aprovar agora."); });
   }
 
+  var confirmandoDev = false;
   function confirmarDevolucao(id) {
-    var s = lista.find(function (x) { return x.id === id; });
-    var base = getDb(), fs = cloud();
-    if (!s || !base || !fs) return;
+    var fs = cloud();
+    if (!fs || confirmandoDev || salvandoDev || editandoDev === id) return;
+    var ref = fs.collection(COL).doc(id);
+    confirmandoDev = true;
+    // Ler a versão salva, mesmo se o painel ainda não recebeu a atualização em tempo real.
+    return ref.get({ source: "server" }).then(function (d) {
+      var s = d.exists ? d.data() : null;
+      if (!s || s.status !== "Devolução informada") { alert("Esta devolução não está mais pendente de confirmação."); return; }
+      if (!logado() || salvandoDev || editandoDev === id) return;
+      return finalizarDevolucao(s, ref);
+    }).catch(function (e) {
+      alert(e && e.message ? e.message : "Não foi possível confirmar a devolução agora.");
+    }).then(function () { confirmandoDev = false; });
+  }
+
+  function finalizarDevolucao(s, ref) {
+    var base = getDb(); if (!base) return;
     var regs = base.saidaVeiculos || [];
     var idx = regs.findIndex(function (x) { return x && String(x.svnumeroreserva) === String(s.numeroReserva) && R().placaNorm(x.svveiculo) === R().placaNorm(s.placa); });
     if (idx < 0) { alert("Não encontrei a saída Nº " + s.numeroReserva + " de " + s.placa + " em Saída de Veículos."); return; }
@@ -149,7 +179,7 @@
     salvarSaidaVeiculo();
     var atual = (base.saidaVeiculos || [])[idx];
     if (!atual || atual.svstatus !== "Finalizado") { if (atual) atual.svkmretorno = kmAnterior; return; }
-    fs.collection(COL).doc(id).update({ status: "Concluída", confirmadoPor: (window.nomeUsuarioAtual ? nomeUsuarioAtual() : ""), atualizadoEm: new Date().toISOString() })
+    return ref.update({ status: "Concluída", confirmadoPor: (window.nomeUsuarioAtual ? nomeUsuarioAtual() : ""), atualizadoEm: new Date().toISOString() })
       .catch(function () { alert("A saída foi finalizada, mas não consegui marcar a solicitação como concluída."); });
   }
 
@@ -169,9 +199,10 @@
   document.addEventListener("click", function (ev) {
     var b = ev.target && ev.target.closest && ev.target.closest("#fmReservasPainel [data-acao]");
     if (!b) return;
-    var a = b.getAttribute("data-acao");
-    if (a === "aprovar") aprovar(b.getAttribute("data-id"));
-    else if (a === "devolucao") confirmarDevolucao(b.getAttribute("data-id"));
+    var a = b.getAttribute("data-acao"), id = b.getAttribute("data-id");
+    if (salvandoDev && (a === "devolucao" || /-dev$/.test(a))) return;
+    if (a === "aprovar") aprovar(id);
+    else if (a === "devolucao") { if (editandoDev !== id) confirmarDevolucao(id); }
     else if (a === "recusar") recusar(b.getAttribute("data-id"));
     else if (a === "editar-dev") { var e0 = R().validarAcaoAdmin(lista.find(function (x) { return x.id === b.getAttribute("data-id"); }), ehAdmin(), "editar"); if (e0) { alert(e0); return; } editandoDev = b.getAttribute("data-id"); render(); }
     else if (a === "cancelar-dev") { editandoDev = ""; render(); }
@@ -181,7 +212,7 @@
       linha.querySelectorAll("[data-dev-campo]").forEach(function (i) { dados[i.getAttribute("data-dev-campo")] = i.value.trim(); });
       if (!dados.dataSaidaReal || !dados.horaSaidaReal || !dados.dataDevolucao || !dados.horaDevolucao) { alert("Informe as datas e horas de saída e devolução."); return; }
       if ((dados.dataDevolucao + dados.horaDevolucao) < (dados.dataSaidaReal + dados.horaSaidaReal)) { alert("A devolução não pode ser antes da saída."); return; }
-      acaoAdmin(b.getAttribute("data-id"), "editar", dados);
+      acaoAdmin(id, "editar", dados, b);
     }
     else if (a === "copiar") {
       var link = location.href.replace(/[^/]*([?#].*)?$/, "") + "reserva.html";

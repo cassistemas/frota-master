@@ -113,7 +113,7 @@ main.historico-aberto{max-width:1180px}
       <div id="msgReserva" class="msg"></div>
       <a id="btnZap" class="btn zap" style="display:none;text-align:center;text-decoration:none" target="_blank" rel="noopener">📲 Toque aqui para avisar o administrador no WhatsApp</a>
     </div>
-    <div class="card"><h2>Em andamento</h2><div id="listaMinhas">Carregando...</div></div>
+    <div class="card"><h2>Minhas reservas em andamento</h2><div id="listaMinhas">Carregando...</div></div>
     </div>
     <div id="abaHistorico" class="hidden">
       <div class="card">
@@ -183,7 +183,7 @@ main.historico-aberto{max-width:1180px}
   function montarMinhas(){
     var uid=auth.currentUser&&auth.currentUser.uid;
     var minhas=estado.solicitacoes.filter(function(s){return s.uid===uid && !(s.ocultadoPor||[]).includes(uid);}).sort(function(a,b){return String(b.criadoEm).localeCompare(String(a.criadoEm));});
-    var ativos={"Pendente":1,"Em aprovação":1,"Aprovada":1,"Em uso":1};
+    var ativos={"Pendente":1,"Em aprovação":1,"Aprovada":1,"Em uso":1,"Devolução informada":1};
     var and=minhas.filter(function(s){return ativos[s.status];});
     $("listaMinhas").innerHTML = and.length ? and.map(function(s){ return itemHtml(s,true); }).join("") : "Nenhuma reserva em andamento.";
     montarHistorico();
@@ -194,6 +194,7 @@ main.historico-aberto{max-width:1180px}
       if(acoes && s.status==="Aprovada") dev='<button class="btn sec" data-iniciar="'+esc(s.id)+'"'+(R.aguardandoAutorizacao(s)?' disabled':'')+'>▶ Iniciar saída</button><div class="msg" id="msgdev_'+esc(s.id)+'"></div>';
       if(acoes && s.status==="Em uso") dev='<div class="dev"><small>A data, a hora e o endereço da devolução são registrados automaticamente.</small>'+
         '<button class="btn" data-devolver="'+esc(s.id)+'">⏹ Devolver veículo</button><div class="msg" id="msgdev_'+esc(s.id)+'"></div></div>';
+      if(acoes && s.status==="Devolução informada") dev='<div class="msg espera">Aguardando confirmação da devolução pelo administrador.</div>';
       if(!acoes){
         return '<article class="item"><div class="item-topo"><div><b>'+esc(s.placa)+'</b><small>'+esc(s.destino)+'</small></div><span class="st '+esc(cls(s.status))+'">'+esc(s.status)+'</span></div><div class="item-dados">'+
           '<div><span>Reserva</span>'+esc(s.numeroReserva||'—')+'</div><div><span>Solicitante</span>'+esc(s.solicitante||s.email)+'</div>'+
@@ -289,9 +290,24 @@ main.historico-aberto{max-width:1180px}
         if(erro) throw new Error(erro);
       }
       var up=Object.assign({},campos); up[campoTs]=FV.serverTimestamp(); t.update(ref,up);
-    });}).then(function(){ return ref.get(); }).then(function(d){
-      var pd=partesData(d.data()[campoTs]); var up={}; up["data"+prefixo]=pd.data; up["hora"+prefixo]=pd.hora;
-      return ref.update(up).then(function(){ return Object.assign({},d.data(),up); });
+    });}).then(function(){
+      function horarios(atual){
+        var pd=partesData(atual[campoTs]), up={}; up["data"+prefixo]=pd.data; up["hora"+prefixo]=pd.hora;
+        return up;
+      }
+      if(prefixo==="Devolucao"){
+        // Não sobrescreve uma correção do administrador entre o registro e a leitura da hora do servidor.
+        return fs.runTransaction(function(t){ return t.get(ref).then(function(d){
+          var atual=d.data();
+          if(!d.exists || !auth.currentUser || atual.uid!==auth.currentUser.uid) throw new Error("Esta reserva não está disponível.");
+          if(atual.status!=="Devolução informada" || atual.editadoEm) return atual;
+          var up=horarios(atual); t.update(ref,up); return Object.assign({},atual,up);
+        });});
+      }
+      return ref.get().then(function(d){
+        var up=horarios(d.data());
+        return ref.update(up).then(function(){ return Object.assign({},d.data(),up); });
+      });
     });
   }
   function localizar(){
