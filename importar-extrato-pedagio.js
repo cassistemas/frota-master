@@ -37,25 +37,24 @@
   function coluna(row, cab, nome) { return row[cab.indexOf(nome)]; }
   function lerDevolucoes(wb, agrupados) {
     if (!wb.Sheets.OUTROS_SERVICOS) return [];
-    var aba = linhas(wb, 'OUTROS_SERVICOS', []), cab = aba.cab.map(normalizar), ignoradas = 0;
     var camposValor = ['VALOR','VALOR_TOTAL','VALOR_SERVICO','VALOR_CREDITO'], camposPlaca = ['PLACA','PLACA_VEICULO'];
-    if (!camposValor.some(function (c) { return cab.indexOf(c) >= 0; }) || !camposPlaca.some(function (c) { return cab.indexOf(c) >= 0; })) throw new Error('Confira as colunas PLACA e VALOR da aba OUTROS_SERVICOS. Nenhum lançamento foi salvo.');
+    var aba = linhas(wb, 'OUTROS_SERVICOS', [camposPlaca, camposValor]), cab = aba.cab, ignoradas = 0;
     var vistos = new Set();
     aba.rows.forEach(function (row, i) {
-      var valor = centavos(campo(row, cab, camposValor));
-      if (!Number.isSafeInteger(valor)) throw new Error('Valor inválido em OUTROS_SERVICOS, linha ' + (i + 2) + '.');
+      var linha = aba.numeros[i], valor = centavos(campo(row, cab, camposValor));
+      if (!Number.isSafeInteger(valor)) throw new Error('Valor inválido em OUTROS_SERVICOS, linha ' + linha + '.');
       if (valor <= 0) { ignoradas++; return; }
       var p = placa(campo(row, cab, camposPlaca));
-      if (!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(p)) throw new Error('Devolução sem placa válida em OUTROS_SERVICOS, linha ' + (i + 2) + '. Confira antes de importar.');
+      if (!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(p)) throw new Error('Devolução sem placa válida em OUTROS_SERVICOS, linha ' + linha + '. Confira antes de importar.');
       var raw = campo(row, cab, ['DATA','DATA_HORA','DATA_SERVICO','DATA_CREDITO','DATA_OCORRENCIA']), dia = data(raw, wb);
-      if (texto(raw) && !dia) throw erroCampo('OUTROS_SERVICOS', i + 2, 'data', raw);
+      if (texto(raw) && !dia) throw erroCampo('OUTROS_SERVICOS', linha, 'data', raw);
       var servico = texto(campo(row, cab, ['DESCRICAO','SERVICO','TIPO_SERVICO','DESCRICAO_SERVICO','MOTIVO','HISTORICO','TIPO']));
       var tag = texto(campo(row, cab, ['TAG','NUMERO_TAG'])), ref = texto(campo(row, cab, ['ID','REFERENCIA','PROTOCOLO','DOCUMENTO','TRANSACAO','CODIGO','NUMERO']));
-      var original = {}; aba.cab.forEach(function (h, n) { original[h] = texto(row[n]); });
-      var d = { placa:p, data:dia, dataHora:texto(raw), tag:tag, rodovia:'', praca:servico || 'Devolução da operadora', categoria:'Devolução de pedágio', natureza:'devolucao', servico:servico, referencia:ref, aba:'OUTROS_SERVICOS', linha:i + 2, original:original, centavos:-valor, valor:-valor / 100 };
+      var original = {}; aba.cabOriginal.forEach(function (h, n) { original[h] = texto(row[n]); });
+      var d = { placa:p, data:dia, dataHora:texto(raw), tag:tag, rodovia:'', praca:servico || 'Devolução da operadora', categoria:'Devolução de pedágio', natureza:'devolucao', servico:servico, referencia:ref, aba:'OUTROS_SERVICOS', linha:linha, original:original, centavos:-valor, valor:-valor / 100 };
       // Não usa nome do arquivo, número da linha ou data informada na prévia: reimportar não repete o crédito.
       d.chave = ['devolucao', p, d.dataHora, tag, normalizar(servico), ref, valor].join('|');
-      if (vistos.has(d.chave)) throw new Error('Devoluções indistinguíveis em OUTROS_SERVICOS (linha ' + (i + 2) + '). Confira a referência para não duplicar abatimentos.');
+      if (vistos.has(d.chave)) throw new Error('Devoluções indistinguíveis em OUTROS_SERVICOS (linha ' + linha + '). Confira a referência para não duplicar abatimentos.');
       vistos.add(d.chave);
       var grupo = agrupados.get(p);
       if (!grupo) { grupo = { id:p, placa:p, meses:[], detalhes:[], cents:0 }; agrupados.set(p, grupo); }
@@ -73,10 +72,26 @@
       keys.forEach(function (k) { var m = k.match(/^([A-Z]+)(\d+)$/), c = 0; for (var i = 0; i < m[1].length; i++) c = c * 26 + m[1].charCodeAt(i) - 64; maxR = Math.max(maxR, Number(m[2])); maxC = Math.max(maxC, c); });
       sh['!ref'] = 'A1:' + XLSX.utils.encode_cell({ r: maxR - 1, c: maxC - 1 });
     }
-    var rows = XLSX.utils.sheet_to_json(sh, { header: 1, defval: '', raw: true });
-    var header = (rows.shift() || []).map(function (v) { return texto(v).toUpperCase(); });
-    if (cabecalhos.some(function (h) { return header.indexOf(h) < 0; })) throw new Error('Faltam colunas obrigatórias na aba ' + nome + '.');
-    return { cab: header, rows: rows.filter(function (r) { return r.some(function (v) { return texto(v); }); }) };
+    // Mantém as linhas em branco para exibir a posição real da célula em caso de erro.
+    var rows = XLSX.utils.sheet_to_json(sh, { header: 1, defval: '', raw: true, blankrows: true });
+    var obrigatorios = cabecalhos.map(function (h) { return Array.isArray(h) ? h : [h]; });
+    var faltam = obrigatorios, cab, i;
+    for (i = 0; i < rows.length; i++) {
+      cab = rows[i].map(normalizar);
+      var ausentes = obrigatorios.filter(function (nomes) {
+        return !nomes.some(function (h) { return cab.indexOf(h) >= 0; });
+      });
+      if (ausentes.length < faltam.length) faltam = ausentes;
+      if (!ausentes.length) break;
+    }
+    if (i === rows.length) throw new Error('Colunas obrigatórias não encontradas na aba ' + nome + ': ' + faltam.map(function (nomes) { return nomes[0] === 'PRACA' ? 'PRAÇA' : nomes[0]; }).join(', ') + '. Nenhum lançamento foi salvo.');
+    var resultado = { cab: cab, cabOriginal: rows[i].map(function (v) { return texto(v).toUpperCase(); }), rows: [], numeros: [] };
+    for (i++; i < rows.length; i++) {
+      if (!rows[i].some(function (v) { return texto(v); })) continue;
+      resultado.rows.push(rows[i]);
+      resultado.numeros.push(i + 1);
+    }
+    return resultado;
   }
   function chave(d) { return [placa(d.placa), d.dataHora, texto(d.tag), texto(d.rodovia).toUpperCase(), texto(d.praca).toUpperCase(), d.centavos].join('|'); }
   function referenciaResumo(d) { return [d.extrato, d.placa, d.categoria.toUpperCase()].join('|'); }
@@ -102,13 +117,13 @@
     var resumo = linhas(wb, 'RESUMO_PASSAGENS_PEDAGIO', ['PLACA','CATEGORIA','PASSAGENS','VALOR']);
     var agrupados = new Map(), totais = new Map(), repetidos = new Set();
     det.rows.forEach(function (row, i) {
-      var p = placa(coluna(row, det.cab, 'PLACA')), raw = coluna(row, det.cab, 'DATA'), dia = data(raw, wb), rawValor = coluna(row, det.cab, 'VALOR'), valor = centavos(rawValor);
-      if (!p) throw erroCampo('PASSAGENS_PEDAGIO', i + 2, 'placa', coluna(row, det.cab, 'PLACA'));
-      if (!dia) throw erroCampo('PASSAGENS_PEDAGIO', i + 2, 'data', raw);
-      if (!Number.isSafeInteger(valor) || valor <= 0) throw erroCampo('PASSAGENS_PEDAGIO', i + 2, 'valor', rawValor);
+      var linha = det.numeros[i], p = placa(coluna(row, det.cab, 'PLACA')), raw = coluna(row, det.cab, 'DATA'), dia = data(raw, wb), rawValor = coluna(row, det.cab, 'VALOR'), valor = centavos(rawValor);
+      if (!p) throw erroCampo('PASSAGENS_PEDAGIO', linha, 'placa', coluna(row, det.cab, 'PLACA'));
+      if (!dia) throw erroCampo('PASSAGENS_PEDAGIO', linha, 'data', raw);
+      if (!Number.isSafeInteger(valor) || valor <= 0) throw erroCampo('PASSAGENS_PEDAGIO', linha, 'valor', rawValor);
       var categoria = texto(coluna(row, det.cab, 'CATEGORIA')), d = { placa:p, data:dia, dataHora:texto(raw), tag:texto(coluna(row, det.cab, 'TAG')), rodovia:texto(coluna(row, det.cab, 'RODOVIA')), praca:texto(coluna(row, det.cab, 'PRACA')), categoria:categoria, centavos:valor, valor:valor / 100 };
       d.chave = chave(d);
-      if (repetidos.has(d.chave)) throw new Error('Passagem repetida na planilha (linha ' + (i + 2) + ').');
+      if (repetidos.has(d.chave)) throw new Error('Passagem repetida na planilha (linha ' + linha + ').');
       repetidos.add(d.chave);
       var key = p + '|' + categoria.toUpperCase(), sub = totais.get(key) || { count:0, cents:0 }; sub.count++; sub.cents += valor; totais.set(key, sub);
        var mes = dia.slice(0,7), id = p, grupo = agrupados.get(id);
@@ -219,7 +234,7 @@
   }
   function iniciar() {
     var pane = el('cusPane-lancamentos'); if (!pane || el('cusPedArquivo')) return;
-     var box = document.createElement('section'); box.className = 'cus-panel'; box.innerHTML = '<h5>Importar extrato de pedágios</h5><p class="cus-note">As devoluções positivas de OUTROS_SERVICOS (incluindo EIXO SUSPENSO) abatem o pedágio da mesma placa. Confira passagens, devoluções e custo líquido antes de confirmar. Recargas e saldos de outras abas não são importados.</p><label for="cusPedArquivo">Planilha de extrato (.xlsx)</label><input id="cusPedArquivo" type="file" accept=".xlsx,.xls" class="form-control" data-nao-limpar="1"><div id="cusPedPrevia" hidden><p id="cusPedResumo" class="cus-note" aria-live="polite"></p><p id="cusPedAvisos" class="cus-note" aria-live="polite"></p><button id="cusPedCancelarTodos" type="button" class="btn btn-outline-secondary btn-sm">Cancelar todos</button><div class="cus-table-wrap"><table class="table cus-table" data-sem-relatorio="1"><thead><tr><th>Placa</th><th>Competência</th><th>Itens pendentes</th><th>Passagens (bruto)</th><th>Devoluções (abatimento)</th><th>Custo líquido</th><th>Situação</th><th>Ação</th></tr></thead><tbody id="cusPedLinhas"></tbody></table></div><p id="cusPedDivergencias" class="cus-note"></p><div id="cusPedResumoConferencia" hidden><div class="cus-table-wrap"><table class="table cus-table" data-sem-relatorio="1"><thead><tr><th>Placa</th><th>Resumo</th><th>Total</th><th>Data conferida</th><th>Competência</th><th>Situação</th><th>Ação</th></tr></thead><tbody id="cusPedResumoLinhas"></tbody></table></div></div></div>';
+     var box = document.createElement('section'); box.className = 'cus-panel'; box.innerHTML = '<h5>Importar extrato de pedágios</h5><p class="cus-note">As devoluções positivas de OUTROS_SERVICOS (incluindo EIXO SUSPENSO) abatem o pedágio da mesma placa. Confira passagens, devoluções e custo líquido antes de confirmar. Recargas e saldos de outras abas não são importados.</p><label for="cusPedArquivo">Planilha de extrato (.xls ou .xlsx)</label><input id="cusPedArquivo" type="file" accept=".xlsx,.xls" class="form-control" data-nao-limpar="1"><div id="cusPedPrevia" hidden><p id="cusPedResumo" class="cus-note" aria-live="polite"></p><p id="cusPedAvisos" class="cus-note" aria-live="polite"></p><button id="cusPedCancelarTodos" type="button" class="btn btn-outline-secondary btn-sm">Cancelar todos</button><div class="cus-table-wrap"><table class="table cus-table" data-sem-relatorio="1"><thead><tr><th>Placa</th><th>Competência</th><th>Itens pendentes</th><th>Passagens (bruto)</th><th>Devoluções (abatimento)</th><th>Custo líquido</th><th>Situação</th><th>Ação</th></tr></thead><tbody id="cusPedLinhas"></tbody></table></div><p id="cusPedDivergencias" class="cus-note"></p><div id="cusPedResumoConferencia" hidden><div class="cus-table-wrap"><table class="table cus-table" data-sem-relatorio="1"><thead><tr><th>Placa</th><th>Resumo</th><th>Total</th><th>Data conferida</th><th>Competência</th><th>Situação</th><th>Ação</th></tr></thead><tbody id="cusPedResumoLinhas"></tbody></table></div></div></div>';
     pane.insertBefore(box, pane.firstChild);
     el('cusPedArquivo').addEventListener('change', function (ev) {
       var file = ev.target.files && ev.target.files[0]; if (!file) return;

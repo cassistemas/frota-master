@@ -111,6 +111,48 @@ test('diagnóstico diferencia valor inválido de data inválida nas passagens', 
   const wb = planilha(null, [['ABC-1234', 'tag1', '10/01/2026', 'R1', 'P1', 0, 'CAMINHAO']]);
   assert.throws(() => api.ler(wb, 'a.xlsx'), /PASSAGENS_PEDAGIO, linha 2: valor.*"0"/);
 });
+test('encontra cabeçalhos abaixo de títulos e normaliza acentos, espaços e caixa sem gravar a prévia', () => {
+  const { api, ctx, salvos } = ambiente();
+  const wb = planilha([
+    ['Serviços do extrato'], [], [' Placa   Veículo ', 'Data', 'Descrição', 'Valor Total'],
+    ['ABC1234', '11/01/2026', 'EIXO SUSPENSO', 12.34]
+  ]);
+  wb.Sheets.PASSAGENS_PEDAGIO.rows.splice(0, 1, ['Extrato de pedágios'], [],
+    [' placa ', ' Tag ', '\u00a0Data\u00a0', 'Rodovia', 'Praça ', 'Valor', 'Categoria']);
+  wb.Sheets.RESUMO_PASSAGENS_PEDAGIO.rows.splice(0, 1, [], ['Resumo do período'],
+    [' Placa ', 'categoria', ' Passagens ', 'Valor']);
+  const r = api.carregar(wb);
+  const x = api.previa(r.grupos[0]);
+  assert.equal(x.detalhes[0].praca, 'P1');
+  assert.equal(x.detalhes[1].linha, 4);
+  assert.equal(x.detalhes[1].original['DESCRIÇÃO'], 'EIXO SUSPENSO');
+  assert.equal(x.liquido, 8766);
+  assert.equal(r.divergencias.length, 0);
+  assert.equal(ctx.db.custos.length, 0);
+  assert.equal(salvos.length, 0);
+});
+
+test('informa somente as colunas ausentes na aba que não tem cabeçalho completo', () => {
+  const { api, salvos } = ambiente();
+  const wb = planilha();
+  wb.Sheets.PASSAGENS_PEDAGIO.rows.splice(0, 1, ['Título'], ['PLACA', '', 'DATA', 'RODOVIA', 'Praça', '', 'CATEGORIA']);
+  assert.throws(() => api.ler(wb, 'a.xls'), /aba PASSAGENS_PEDAGIO: TAG, VALOR\. Nenhum lançamento foi salvo\./);
+  wb.Sheets.PASSAGENS_PEDAGIO = planilha().Sheets.PASSAGENS_PEDAGIO;
+  wb.Sheets.RESUMO_PASSAGENS_PEDAGIO.rows[0][2] = '';
+  assert.throws(() => api.ler(wb, 'a.xls'), /aba RESUMO_PASSAGENS_PEDAGIO: PASSAGENS\./);
+  assert.equal(salvos.length, 0);
+});
+
+test('mantém a linha real do erro quando a planilha tem títulos e linhas em branco', () => {
+  const { api } = ambiente();
+  const wb = planilha();
+  const rows = wb.Sheets.PASSAGENS_PEDAGIO.rows;
+  rows.unshift(['Extrato'], []);
+  rows.splice(3, 0, []);
+  rows[4][2] = 'data incorreta';
+  assert.throws(() => api.ler(wb, 'a.xls'), /PASSAGENS_PEDAGIO, linha 5: data.*data incorreta/);
+});
+
 test('extratos sem OUTROS_SERVICOS continuam com valor bruto', () => {
   const { api } = ambiente();
   const x = api.previa(api.ler(planilha(), 'a.xlsx').grupos[0]);
