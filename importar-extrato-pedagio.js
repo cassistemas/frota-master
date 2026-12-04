@@ -223,8 +223,15 @@
       mensagem = registro.veiculo + (resultado.jaLancado ? ': o banco já tem itens deste lançamento. Confira o que restou na prévia antes de confirmar.' : ': lançamento confirmado no banco.');
     } catch (err) {
       var codigo = texto(err && err.code).split('/').pop();
-      var motivo = codigo === 'permission-denied' || codigo === 'unauthenticated' ? 'O banco recusou o acesso. Verifique seu login e sua permissão para gravar em Custos.' : codigo === 'unavailable' ? 'O banco está indisponível. Verifique a conexão e tente novamente.' : texto(err && err.message).slice(0, 240) || 'Falha na comunicação com o banco.';
-      mensagem = registro.veiculo + ': não foi possível salvar. ' + motivo + (codigo ? ' (' + codigo + ')' : '');
+      var limite = codigo === 'custos-limite' || /maximum allowed size|maximum size|document.{0,80}too (?:large|big)|1[,.]?048[,.]?576 bytes|larger than .{0,20} bytes/i.test(texto(err && err.message));
+      console.error('Falha ao confirmar lançamento de pedágio:', err);
+      var motivo = limite ? 'O armazenamento de Custos atingiu o limite de tamanho do banco. Os dados continuam na prévia.'
+        : codigo === 'unauthenticated' ? 'Entre novamente no sistema para salvar.'
+        : codigo === 'permission-denied' ? 'O banco recusou o acesso. Verifique sua permissão para gravar em Custos.'
+        : codigo === 'custos-leitura' ? 'Não foi possível conferir o histórico de Custos. Atualize a página antes de tentar novamente.'
+        : codigo === 'unavailable' || codigo === 'deadline-exceeded' ? 'Não foi possível confirmar a gravação. Verifique a conexão e tente novamente.'
+        : 'O banco não confirmou a gravação. Os dados continuam na prévia; tente novamente.';
+      mensagem = registro.veiculo + ': não foi possível salvar. ' + motivo;
     } finally {
       salvando = null;
     }

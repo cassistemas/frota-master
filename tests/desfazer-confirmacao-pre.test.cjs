@@ -11,7 +11,7 @@ const trechoBanco = html.slice(html.indexOf('window.fmSalvarReversaoPre ='), htm
 const copiar = obj => JSON.parse(JSON.stringify(obj));
 
 function iniciar({ banco, confirmar = true, falha = false, fila = [] } = {}) {
-  const doc = { exists: true };
+  const colecao = { doc: id => ({ id, parent: colecao }) };
   const fonteOrigem = { id: 'a', cdata: '2026-12-10', cveiculo: 'ABC1D23', ctotal: 70 };
   const db = { ...copiar(banco), combustivel: [fonteOrigem], custosRecorrentes: [] };
   const alertas = [], avisos = [], escritas = [];
@@ -19,15 +19,22 @@ function iniciar({ banco, confirmar = true, falha = false, fila = [] } = {}) {
   const ctx = vm.createContext({
     db, console: { error() {}, warn() {} }, auth: { currentUser: {} },
     dbCloud: {
-      collection(nome) { assert.equal(nome, 'frota'); return { doc: nome => nome }; },
+      collection(nome) { assert.equal(nome, 'frota'); return colecao; },
       async runTransaction(callback) {
         const propostas = [];
         const resultado = await callback({
-          get: async nome => ({ ...doc, data: () => ({ dados: copiar(banco[nome]) }) }),
-          set: (nome, payload) => propostas.push([nome, copiar(payload.dados)])
+          get: async ({ id }) => ({ exists: true, data: () => ({ dados: copiar(banco[id]) }) }),
+          set: ({ id }, payload) => propostas.push([id, copiar(payload)])
         });
         if (falha) throw Error('Transação recusada');
-        for (const [nome, registros] of propostas) { banco[nome] = registros; escritas.push(nome); }
+        const partes = new Map(propostas);
+        for (const [nome, payload] of propostas) {
+          if (nome.startsWith('custos_parte_')) continue;
+          banco[nome] = payload.custosPartes
+            ? JSON.parse(Array.from({ length: payload.custosPartes.total }, (_, i) => partes.get('custos_parte_' + (i + 1)).texto).join(''))
+            : payload.dados;
+          escritas.push(nome);
+        }
         return resultado;
       }
     },
@@ -36,6 +43,7 @@ function iniciar({ banco, confirmar = true, falha = false, fila = [] } = {}) {
     statusNuvem() {}, fmFilaLer: () => fila, fmAssinaturaModulo: JSON.stringify,
     confirm: aviso => { avisos.push(aviso); return confirmar; }, alert: msg => alertas.push(msg), setTimeout, clearTimeout
   });
+  vm.runInContext(ler('custos-banco.js'), ctx);
   vm.runInContext(trechoBanco, ctx);
   vm.runInContext(fonte.replace(/\}\)\(\);\s*$/, 'window.teste = {renderTabela, prePendentes, aplicarConfirmacaoPre}; })();'), ctx);
   return { db, fonteOrigem, alertas, avisos, escritas, tabela, api: ctx.window, desfazer: ctx.window.desfazerConfirmacaoPreLancamento };

@@ -22,7 +22,8 @@ const cab = ['PLACA', 'DATA', 'DESCRICAO', 'VALOR'];
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 function ambiente(ok = true) {
   const campos = {}, salvos = [], avisos = [], escritas = [];
-  let custosNoBanco = [];
+  let documentos = new Map();
+  const colecao = { doc: id => ({ id, parent: colecao }) };
   const ctx = { console, db: { custos: [], veiculos: [{ vplaca: 'ABC-1234' }, { vplaca: 'XYZ9999' }] },
     document: { readyState: 'loading', addEventListener() {}, getElementById(id) {
       return campos[id] ||= { textContent: '', innerHTML: '', hidden: false, closest() { return {}; } };
@@ -43,32 +44,38 @@ function ambiente(ok = true) {
     dbCloud: {
       collection(nome) {
         assert.equal(nome, 'frota');
-        return { doc: mod => mod };
+        return colecao;
       },
       async runTransaction(callback) {
         const leituras = [], alteracoes = [];
         salvos.push(leituras);
         const resultado = await callback({
-          async get(mod) {
-            leituras.push(mod);
-            assert.equal(mod, 'custos');
-            return { exists: true, data: () => ({ dados: custosNoBanco }) };
+          async get({ id }) {
+            leituras.push(id);
+            assert.match(id, /^custos(?:_parte_\d+)?$/);
+            return { exists: documentos.has(id), data: () => documentos.get(id) };
           },
-          set(mod, payload, opcoes) {
-            assert.equal(mod, 'custos');
-            assert.equal(opcoes.merge, true);
-            alteracoes.push(payload.dados);
-          }
+          set({ id }, payload, opcoes) {
+            assert.match(id, /^custos(?:_parte_\d+)?$/);
+            alteracoes.push(() => documentos.set(id, opcoes?.merge ? { ...documentos.get(id), ...payload } : payload));
+          },
+          delete({ id }) { alteracoes.push(() => documentos.delete(id)); }
         });
         if (typeof ok === 'function') await ok();
         else if (!ok) throw Object.assign(new Error('Acesso negado'), { code: 'permission-denied' });
-        for (const dados of alteracoes) { custosNoBanco = dados; escritas.push(dados); }
+        alteracoes.forEach(gravar => gravar());
+        if (alteracoes.length) {
+          const ref = colecao.doc('custos');
+          const snapshot = r => ({ exists: documentos.has(r.id), data: () => documentos.get(r.id) });
+          escritas.push((await ctx.FMCustosBanco.ler(ref, snapshot(ref), snapshot)).lista);
+        }
         return resultado;
       }
     }
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'custos-banco.js'), 'utf8'), ctx);
   const a = html.indexOf('window.fmSalvarPedagioImportado ='), b = html.indexOf('// A tela do modulo esta aberta?', a);
   assert.ok(a >= 0 && b > a);
   vm.runInContext(html.slice(a, b), ctx);
@@ -78,7 +85,7 @@ function ambiente(ok = true) {
     dataResumo:function(i,d) { datasResumo[i] = d; }
   };`;
   vm.runInContext(fonte.replace('  function iniciar() {', acesso + '\n  function iniciar() {'), ctx);
-  return { ctx, api: ctx.pedagioTeste, salvos, avisos, campos, escritas, prepararBanco: dados => { custosNoBanco = dados; } };
+  return { ctx, api: ctx.pedagioTeste, salvos, avisos, campos, escritas, prepararBanco: dados => { documentos.set('custos', { dados }); } };
 }
 test('scripts mantêm sintaxe válida', () => {
   new vm.Script(fonte);
@@ -280,7 +287,8 @@ test('duas placas aguardam separadamente, sem reenviar nem gravar outros módulo
   await new Promise(resolve => setImmediate(resolve));
   retornos[1].reject(Object.assign(new Error('Acesso negado'), { code: 'permission-denied' }));
   await segunda;
-  assert.match(campos.cusPedResumo.textContent, /XYZ9999: não foi possível salvar.*permission-denied/);
+  assert.match(campos.cusPedResumo.textContent, /XYZ9999: não foi possível salvar.*O banco recusou o acesso/);
+  assert.doesNotMatch(campos.cusPedResumo.textContent, /permission-denied/);
   assert.equal(api.previa(r.grupos[1]).detalhes.length, 1);
   assert.equal(ctx.db.custos.length, 1);
   assert.equal(escritas.length, 1);
@@ -290,7 +298,7 @@ test('duas placas aguardam separadamente, sem reenviar nem gravar outros módulo
   retornos[2].resolve();
   await tentativa;
   assert.equal(campos.cusPedLinhas.innerHTML, '');
-  assert.deepEqual(salvos, [['custos'], ['custos'], ['custos']]);
+  assert.deepEqual(salvos, [['custos'], ['custos', 'custos_parte_1'], ['custos', 'custos_parte_1']]);
   assert.deepEqual(Array.from(escritas[1], c => c.id === outroCusto.id ? c.id : c.veiculo), ['já-no-banco', 'ABC-1234', 'XYZ9999']);
   assert.equal(ctx.db.preLancamentos[0].id, 'pendente-local');
 });
