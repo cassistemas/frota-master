@@ -19,8 +19,10 @@ function planilha(outros, passagens = [['ABC-1234', 'tag1', '10/01/2026 10:00', 
   return { Sheets };
 }
 const cab = ['PLACA', 'DATA', 'DESCRICAO', 'VALOR'];
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 function ambiente(ok = true) {
-  const campos = {}, salvos = [], avisos = [];
+  const campos = {}, salvos = [], avisos = [], escritas = [];
+  let custosNoBanco = [];
   const ctx = { console, db: { custos: [], veiculos: [{ vplaca: 'ABC-1234' }, { vplaca: 'XYZ9999' }] },
     document: { readyState: 'loading', addEventListener() {}, getElementById(id) {
       return campos[id] ||= { textContent: '', innerHTML: '', hidden: false, closest() { return {}; } };
@@ -35,17 +37,48 @@ function ambiente(ok = true) {
         return null;
       } }
     },
-    fmModuloCarregado: () => true, confirm: () => true,
-    alert: msg => avisos.push(msg), salvarNuvem: async mods => { salvos.push(mods); return ok; }
+    fmModuloCarregado: () => true, fmModulosCarregados: { custos: true }, auth: { currentUser: { uid: 'u' } },
+    confirm: () => true, alert: msg => avisos.push(msg),
+    salvarNuvem: () => assert.fail('O pedágio não deve usar a fila geral'),
+    dbCloud: {
+      collection(nome) {
+        assert.equal(nome, 'frota');
+        return { doc: mod => mod };
+      },
+      async runTransaction(callback) {
+        const leituras = [], alteracoes = [];
+        salvos.push(leituras);
+        const resultado = await callback({
+          async get(mod) {
+            leituras.push(mod);
+            assert.equal(mod, 'custos');
+            return { exists: true, data: () => ({ dados: custosNoBanco }) };
+          },
+          set(mod, payload, opcoes) {
+            assert.equal(mod, 'custos');
+            assert.equal(opcoes.merge, true);
+            alteracoes.push(payload.dados);
+          }
+        });
+        if (typeof ok === 'function') await ok();
+        else if (!ok) throw Object.assign(new Error('Acesso negado'), { code: 'permission-denied' });
+        for (const dados of alteracoes) { custosNoBanco = dados; escritas.push(dados); }
+        return resultado;
+      }
+    }
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  const acesso = `window.pedagioTeste = { ler:ler, previa:previa, confirmar:confirmar,
+  const a = html.indexOf('window.fmSalvarPedagioImportado ='), b = html.indexOf('// A tela do modulo esta aberta?', a);
+  assert.ok(a >= 0 && b > a);
+  vm.runInContext(html.slice(a, b), ctx);
+  const acesso = `window.pedagioTeste = { ler:ler, previa:previa, confirmar:confirmar, confirmarResumo:confirmarResumo, desenhar:desenhar,
     carregar:function(wb) { var r = ler(wb, 'Extrato_397619.xlsx'); grupos = r.grupos; divergencias = r.divergencias; arquivo = 'Extrato_397619.xlsx'; return r; },
-    data:function(p,d) { datasDevolucao[p] = d; }, mes:function(p,m) { competencias[p] = m; }
+    data:function(p,d) { datasDevolucao[p] = d; }, mes:function(p,m) { competencias[p] = m; },
+    dataResumo:function(i,d) { datasResumo[i] = d; }
   };`;
   vm.runInContext(fonte.replace('  function iniciar() {', acesso + '\n  function iniciar() {'), ctx);
-  return { ctx, api: ctx.pedagioTeste, salvos, avisos, campos };
+  return { ctx, api: ctx.pedagioTeste, salvos, avisos, campos, escritas, prepararBanco: dados => { custosNoBanco = dados; } };
 }
 test('scripts mantêm sintaxe válida', () => {
   new vm.Script(fonte);
@@ -218,13 +251,79 @@ test('créditos iguais ao bruto mantêm lançamento zero e consomem as referênc
   assert.equal(ctx.db.custos[0].valor, 0);
   assert.equal(api.previa(api.ler(wb, 'a.xlsx').grupos[0]).detalhes.length, 0);
 });
-test('falha na gravação remove somente o registro novo e mantém a prévia pendente', async () => {
-  const { api, ctx, avisos } = ambiente(false);
-  const g = api.carregar(planilha([cab, ['ABC1234', '11/01/2026', 'EIXO SUSPENSO', 10]])).grupos[0];
-  await api.confirmar(0);
+test('duas placas aguardam separadamente, sem reenviar nem gravar outros módulos', async () => {
+  const retornos = [];
+  const { api, ctx, campos, salvos, escritas, prepararBanco } = ambiente(() => new Promise((resolve, reject) => retornos.push({ resolve, reject })));
+  const outroCusto = { id: 'já-no-banco', valor: 55 };
+  prepararBanco([outroCusto]);
+  ctx.db.preLancamentos = [{ id: 'pendente-local' }];
+  const r = api.carregar(planilha(null, [
+    ['ABC-1234', 'tag1', '10/11/2026', 'R1', 'P1', 100, 'CAMINHAO'],
+    ['XYZ9999', 'tag2', '11/11/2026', 'R2', 'P2', 65, 'CAMINHAO']
+  ]));
+  const primeira = api.confirmar(0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(campos.cusPedLinhas.innerHTML, /ABC1234.*Aguardando confirmação do banco/);
+  assert.match(campos.cusPedLinhas.innerHTML, /XYZ9999/);
+  assert.equal(campos.cusPedArquivo.disabled, true);
   assert.equal(ctx.db.custos.length, 0);
-  assert.equal(api.previa(g).detalhes.length, 2);
-  assert.equal(avisos.length, 1);
+  await api.confirmar(0);
+  await api.confirmar(1);
+  assert.equal(salvos.length, 1);
+  retornos[0].resolve();
+  await primeira;
+  assert.doesNotMatch(campos.cusPedLinhas.innerHTML, /ABC1234/);
+  assert.match(campos.cusPedLinhas.innerHTML, /XYZ9999/);
+  assert.equal(campos.cusPedArquivo.disabled, false);
+
+  const segunda = api.confirmar(1);
+  await new Promise(resolve => setImmediate(resolve));
+  retornos[1].reject(Object.assign(new Error('Acesso negado'), { code: 'permission-denied' }));
+  await segunda;
+  assert.match(campos.cusPedResumo.textContent, /XYZ9999: não foi possível salvar.*permission-denied/);
+  assert.equal(api.previa(r.grupos[1]).detalhes.length, 1);
+  assert.equal(ctx.db.custos.length, 1);
+  assert.equal(escritas.length, 1);
+
+  const tentativa = api.confirmar(1);
+  await new Promise(resolve => setImmediate(resolve));
+  retornos[2].resolve();
+  await tentativa;
+  assert.equal(campos.cusPedLinhas.innerHTML, '');
+  assert.deepEqual(salvos, [['custos'], ['custos'], ['custos']]);
+  assert.deepEqual(Array.from(escritas[1], c => c.id === outroCusto.id ? c.id : c.veiculo), ['já-no-banco', 'ABC-1234', 'XYZ9999']);
+  assert.equal(ctx.db.preLancamentos[0].id, 'pendente-local');
+});
+
+test('reconcilia passagem já confirmada em outra sessão sem gravar duplicatas', async () => {
+  const { api, ctx, prepararBanco, escritas, campos } = ambiente();
+  const r = api.carregar(planilha(null, [
+    ['ABC-1234', 'tag1', '10/01/2026', 'R1', 'P1', 100, 'CAMINHAO'],
+    ['ABC-1234', 'tag1', '11/01/2026', 'R1', 'P1', 50, 'CAMINHAO']
+  ]));
+  prepararBanco([{ id: 'outra-sessao', origem: 'pedagio_importado', detalhesPedagio: [r.grupos[0].detalhes[0]] }]);
+  await api.confirmar(0);
+  assert.match(campos.cusPedResumo.textContent, /banco já tem itens/);
+  assert.equal(escritas.length, 0);
+  assert.equal(api.previa(r.grupos[0]).liquido, 5000);
+  await api.confirmar(0);
+  assert.equal(ctx.db.custos[1].valor, 50);
+  assert.equal(escritas[0].length, 2);
+});
+
+test('diferença sem detalhe usa o mesmo envio e não duplica a referência do resumo', async () => {
+  const { api, prepararBanco, escritas, campos } = ambiente();
+  const wb = planilha();
+  wb.Sheets.RESUMO_PASSAGENS_PEDAGIO.rows[1] = ['ABC-1234', 'CAMINHAO', 2, 120];
+  api.carregar(wb);
+  await api.confirmarResumo(0);
+  assert.equal(escritas.length, 0);
+  api.dataResumo(0, '2026-02-01');
+  prepararBanco([{ id: 'resumo-remoto', origem: 'pedagio_resumo', referenciaResumo: 'extrato-397619|ABC1234|CAMINHAO' }]);
+  await api.confirmarResumo(0);
+  assert.equal(escritas.length, 0);
+  assert.equal(campos.cusPedResumoLinhas.innerHTML, '');
+  assert.match(campos.cusPedDivergencias.innerHTML, /\(lançado\)/);
 });
 test('apuração financeira conserva créditos negativos, zero e o filtro de datas', () => {
   const ctx = { console, db: { custos: [

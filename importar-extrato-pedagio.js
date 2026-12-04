@@ -1,7 +1,8 @@
 /* Extrato de pedágios: leitura local, consolidação por placa e confirmação explícita. */
 (function () {
   'use strict';
-  var grupos = [], divergencias = [], arquivo = '', salvando = false, competencias = {}, datasResumo = {}, competenciasResumo = {}, cancelados = new Set(), resumosCancelados = new Set();
+  var grupos = [], divergencias = [], arquivo = '', salvando = null, mensagem = '', competencias = {}, datasResumo = {}, competenciasResumo = {}, cancelados = new Set(), resumosCancelados = new Set();
+  var aguardandoBanco = 'Aguardando confirmação do banco';
   function el(id) { return document.getElementById(id); }
   function texto(v) { return String(v == null ? '' : v).trim(); }
   function normalizar(v) { return texto(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, ''); }
@@ -102,15 +103,26 @@
     });
     return out;
   }
+  function chavesDoCusto(c) {
+    if (c.origem !== 'pedagio_importado' || !Array.isArray(c.detalhesPedagio)) return [];
+    return c.detalhesPedagio.map(function (d) {
+      return d.chave || (d.dataHora && d.valor != null ? chave({ placa:c.veiculo, dataHora:d.dataHora, tag:d.tag, rodovia:d.rodovia, praca:d.praca, centavos:Math.round(Number(d.valor) * 100) }) : '');
+    }).filter(Boolean);
+  }
   function existentes() {
     var out = new Set();
     if (typeof db !== 'undefined' && Array.isArray(db.custos)) db.custos.forEach(function (c) {
-      if (c.origem === 'pedagio_importado' && Array.isArray(c.detalhesPedagio)) c.detalhesPedagio.forEach(function (d) {
-        if (d.chave) out.add(d.chave);
-        else if (d.dataHora && d.valor != null) out.add(chave({ placa: c.veiculo, dataHora: d.dataHora, tag: d.tag, rodovia: d.rodovia, praca: d.praca, centavos: Math.round(Number(d.valor) * 100) }));
-      });
+      chavesDoCusto(c).forEach(function (ref) { out.add(ref); });
     });
     return out;
+  }
+  function duplicadosNoBanco(registro, custos) {
+    var chavesNovas = new Set(chavesDoCusto(registro));
+    return custos.filter(function (c) {
+      if (c.id === registro.id) return true;
+      if (registro.origem === 'pedagio_resumo') return c.origem === 'pedagio_resumo' && c.referenciaResumo === registro.referenciaResumo;
+      return chavesDoCusto(c).some(function (ref) { return chavesNovas.has(ref); });
+    });
   }
   function ler(wb, nomeArquivo) {
     var det = linhas(wb, 'PASSAGENS_PEDAGIO', ['PLACA','TAG','DATA','RODOVIA','PRACA','VALOR']);
@@ -157,6 +169,7 @@
   }
   function pendentes(g) { var vistos = existentes(); return g.detalhes.filter(function (d) { return !vistos.has(d.chave); }); }
   function previa(g) {
+    if (salvando && salvando.grupo === g.id) return salvando.previa;
     var detalhes = cancelados.has(g.id) ? [] : pendentes(g), bruto = 0, devolucoes = 0;
     detalhes.forEach(function (d) { if (d.natureza === 'devolucao') devolucoes -= d.centavos; else bruto += d.centavos; });
     var semData = detalhes.some(function (d) { return !d.data; }), dataOk = !semData || diaInformado(datasDevolucao[g.id]);
@@ -167,28 +180,56 @@
     var box = el('cusPedPrevia'); if (!box) return;
     var pend = grupos.map(previa).filter(function (x) { return x.detalhes.length; });
     var bruto = pend.reduce(function (s,x) { return s + x.bruto; },0), devolucoes = pend.reduce(function (s,x) { return s + x.devolucoes; },0);
-    el('cusPedResumo').textContent = arquivo + ' · ' + pend.length + ' pré-lançamento(s) por placa · Passagens: ' + reais(bruto) + ' · Devoluções: ' + reais(devolucoes) + ' · Líquido: ' + reais(bruto - devolucoes);
+    el('cusPedResumo').textContent = arquivo + ' · ' + pend.length + ' pré-lançamento(s) por placa · Passagens: ' + reais(bruto) + ' · Devoluções: ' + reais(devolucoes) + ' · Líquido: ' + reais(bruto - devolucoes) + (mensagem ? ' — ' + mensagem : '');
     var prontoBanco = typeof window.fmModuloCarregado === 'function' && window.fmModuloCarregado('custos') && window.fmModuloCarregado('veiculos');
+    var bloqueado = salvando ? ' disabled' : '';
+    el('cusPedArquivo').disabled = el('cusPedCancelarTodos').disabled = !!salvando;
     el('cusPedLinhas').innerHTML = grupos.map(function (g, i) {
       var x = previa(g); if (!x.detalhes.length) return '';
       var v = cadastro(g.placa), pronto = !!v && texto(v.vstatus).toUpperCase() !== 'VENDIDO', meses = x.meses, selecionado = x.mes;
-      var celulaMes = meses.length === 1 ? esc(meses[0].slice(5) + '/' + meses[0].slice(0,4)) : '<select class="form-select form-select-sm" data-ped-competencia="' + i + '" aria-label="Competência de ' + esc(g.placa) + '"><option value="">Escolha o mês</option>' + meses.map(function (m) { return '<option value="' + m + '"' + (m === selecionado ? ' selected' : '') + '>' + m.slice(5) + '/' + m.slice(0,4) + '</option>'; }).join('') + '</select>';
-      if (x.semData) celulaMes += '<label class="cus-mini">Data conferida das devoluções sem data<input type="date" class="form-control form-control-sm" data-ped-data-devolucao="' + i + '" value="' + esc(datasDevolucao[g.id] || '') + '"></label>';
+      var celulaMes = meses.length === 1 ? esc(meses[0].slice(5) + '/' + meses[0].slice(0,4)) : '<select' + bloqueado + ' class="form-select form-select-sm" data-ped-competencia="' + i + '" aria-label="Competência de ' + esc(g.placa) + '"><option value="">Escolha o mês</option>' + meses.map(function (m) { return '<option value="' + m + '"' + (m === selecionado ? ' selected' : '') + '>' + m.slice(5) + '/' + m.slice(0,4) + '</option>'; }).join('') + '</select>';
+      if (x.semData) celulaMes += '<label class="cus-mini">Data conferida das devoluções sem data<input' + bloqueado + ' type="date" class="form-control form-control-sm" data-ped-data-devolucao="' + i + '" value="' + esc(datasDevolucao[g.id] || '') + '"></label>';
       var passagens = x.detalhes.filter(function (d) { return d.natureza !== 'devolucao'; }).length, creditos = x.detalhes.length - passagens;
-      return '<tr><td><b>' + esc(g.placa) + '</b></td><td>' + celulaMes + '</td><td>' + passagens + ' passagem(ns) · ' + creditos + ' devolução(ões)</td><td>' + reais(x.bruto) + '</td><td>' + reais(x.devolucoes) + '</td><td><b>' + reais(x.liquido) + '</b></td><td>' + (!prontoBanco ? 'Aguardando dados' : !v ? 'Veículo não cadastrado' : !pronto ? 'Veículo vendido' : !x.dataOk ? 'Informe a data das devoluções' : !selecionado ? 'Escolha a competência' : x.liquido < 0 ? 'Crédito líquido: reduzirá a despesa de pedágio' : 'Aguardando confirmação') + '</td><td class="cus-history-actions">' + (prontoBanco && pronto && selecionado && x.dataOk ? '<button type="button" class="btn btn-primary btn-sm" data-ped-confirmar="' + i + '">Confirmar lançamento</button>' : '') + '<button type="button" class="btn btn-outline-secondary btn-sm" data-ped-cancelar="' + i + '">Cancelar</button></td></tr>';
+      var situacao = salvando && salvando.grupo === g.id ? aguardandoBanco : !prontoBanco ? 'Aguardando dados' : !v ? 'Veículo não cadastrado' : !pronto ? 'Veículo vendido' : !x.dataOk ? 'Informe a data das devoluções' : !selecionado ? 'Escolha a competência' : x.liquido < 0 ? 'Crédito líquido: reduzirá a despesa de pedágio' : 'Aguardando confirmação';
+      return '<tr><td><b>' + esc(g.placa) + '</b></td><td>' + celulaMes + '</td><td>' + passagens + ' passagem(ns) · ' + creditos + ' devolução(ões)</td><td>' + reais(x.bruto) + '</td><td>' + reais(x.devolucoes) + '</td><td><b>' + reais(x.liquido) + '</b></td><td>' + situacao + '</td><td class="cus-history-actions">' + (prontoBanco && pronto && selecionado && x.dataOk ? '<button' + bloqueado + ' type="button" class="btn btn-primary btn-sm" data-ped-confirmar="' + i + '">Confirmar lançamento</button>' : '') + '<button' + bloqueado + ' type="button" class="btn btn-outline-secondary btn-sm" data-ped-cancelar="' + i + '">Cancelar</button></td></tr>';
     }).join('');
      var vistosResumo = resumosExistentes();
       var avisos = divergencias.filter(function (d, i) { return !resumosCancelados.has(i); });
       el('cusPedDivergencias').innerHTML = avisos.length ? '<strong>Diferenças do resumo para conferência:</strong> ' + avisos.map(function (d) { return esc(d.placa) + ' · ' + esc(d.categoria) + ' · ' + d.count + ' passagem(ns) · ' + reais(d.cents) + (vistosResumo.has(referenciaResumo(d)) ? ' (lançado)' : ''); }).join('; ') : 'Nenhuma diferença do resumo pendente nesta prévia.';
      el('cusPedResumoLinhas').innerHTML = divergencias.map(function (d, i) {
-        if (resumosCancelados.has(i) || d.count <= 0 || d.cents <= 0 || vistosResumo.has(referenciaResumo(d))) return '';
+       var enviando = salvando && salvando.resumo === i;
+       if (resumosCancelados.has(i) || d.count <= 0 || d.cents <= 0 || (!enviando && vistosResumo.has(referenciaResumo(d)))) return '';
        var v = cadastro(d.placa), pronto = !!v && texto(v.vstatus).toUpperCase() !== 'VENDIDO', dia = datasResumo[i] || '', mes = competenciasResumo[i] || (dia ? dia.slice(0,7) : '');
-        return '<tr><td><b>' + esc(d.placa) + '</b></td><td>' + d.count + ' sem detalhe</td><td><b>' + reais(d.cents) + '</b></td><td><input type="date" class="form-control form-control-sm" data-ped-resumo-data="' + i + '" aria-label="Data conferida para ' + esc(d.placa) + '" value="' + esc(dia) + '"></td><td><input type="month" class="form-control form-control-sm" data-ped-resumo-mes="' + i + '" aria-label="Competência conferida para ' + esc(d.placa) + '" value="' + esc(mes) + '"></td><td>' + (!prontoBanco ? 'Aguardando dados' : !v ? 'Veículo não cadastrado' : !pronto ? 'Veículo vendido' : !dia || !mes ? 'Informe data e competência' : 'Aguardando confirmação') + '</td><td class="cus-history-actions">' + (prontoBanco && pronto && dia && mes ? '<button type="button" class="btn btn-primary btn-sm" data-ped-resumo-confirmar="' + i + '">Confirmar lançamento</button>' : '') + '<button type="button" class="btn btn-outline-secondary btn-sm" data-ped-resumo-cancelar="' + i + '">Cancelar</button></td></tr>';
+       var situacao = enviando ? aguardandoBanco : !prontoBanco ? 'Aguardando dados' : !v ? 'Veículo não cadastrado' : !pronto ? 'Veículo vendido' : !dia || !mes ? 'Informe data e competência' : 'Aguardando confirmação';
+       return '<tr><td><b>' + esc(d.placa) + '</b></td><td>' + d.count + ' sem detalhe</td><td><b>' + reais(d.cents) + '</b></td><td><input' + bloqueado + ' type="date" class="form-control form-control-sm" data-ped-resumo-data="' + i + '" aria-label="Data conferida para ' + esc(d.placa) + '" value="' + esc(dia) + '"></td><td><input' + bloqueado + ' type="month" class="form-control form-control-sm" data-ped-resumo-mes="' + i + '" aria-label="Competência conferida para ' + esc(d.placa) + '" value="' + esc(mes) + '"></td><td>' + situacao + '</td><td class="cus-history-actions">' + (prontoBanco && pronto && dia && mes ? '<button' + bloqueado + ' type="button" class="btn btn-primary btn-sm" data-ped-resumo-confirmar="' + i + '">Confirmar lançamento</button>' : '') + '<button' + bloqueado + ' type="button" class="btn btn-outline-secondary btn-sm" data-ped-resumo-cancelar="' + i + '">Cancelar</button></td></tr>';
      }).join('');
      el('cusPedResumoConferencia').hidden = !el('cusPedResumoLinhas').innerHTML;
       el('cusPedCancelarTodos').hidden = !pend.length && !el('cusPedResumoLinhas').innerHTML;
       el('cusPedLinhas').closest('.cus-table-wrap').hidden = !pend.length;
     box.hidden = false;
+  }
+  async function gravar(registro, operacao) {
+    salvando = operacao;
+    mensagem = registro.veiculo + ': ' + aguardandoBanco.toLowerCase() + '. Não repita o lançamento.';
+    desenhar();
+    var confirmado = false;
+    try {
+      if (typeof window.fmSalvarPedagioImportado !== 'function') throw new Error('Gravação indisponível.');
+      var resultado = await window.fmSalvarPedagioImportado(registro, function (custos) { return duplicadosNoBanco(registro, custos); });
+      resultado.registros.forEach(function (custo) {
+        if (!db.custos.some(function (c) { return c.id === custo.id; })) db.custos.push(custo);
+      });
+      confirmado = true;
+      mensagem = registro.veiculo + (resultado.jaLancado ? ': o banco já tem itens deste lançamento. Confira o que restou na prévia antes de confirmar.' : ': lançamento confirmado no banco.');
+    } catch (err) {
+      var codigo = texto(err && err.code).split('/').pop();
+      var motivo = codigo === 'permission-denied' || codigo === 'unauthenticated' ? 'O banco recusou o acesso. Verifique seu login e sua permissão para gravar em Custos.' : codigo === 'unavailable' ? 'O banco está indisponível. Verifique a conexão e tente novamente.' : texto(err && err.message).slice(0, 240) || 'Falha na comunicação com o banco.';
+      mensagem = registro.veiculo + ': não foi possível salvar. ' + motivo + (codigo ? ' (' + codigo + ')' : '');
+    } finally {
+      salvando = null;
+    }
+    desenhar();
+    if (confirmado && typeof window.renderCustosFrota === 'function') window.renderCustosFrota(true);
   }
   async function confirmarResumo(i) {
     if (salvando || typeof window.fmModuloCarregado !== 'function' || !window.fmModuloCarregado('custos') || !window.fmModuloCarregado('veiculos')) return;
@@ -197,19 +238,8 @@
     var v = cadastro(d.placa), dia = datasResumo[i], mes = competenciasResumo[i] || (dia ? dia.slice(0,7) : ''), ref = referenciaResumo(d);
     if (!v || texto(v.vstatus).toUpperCase() === 'VENDIDO' || !/^\d{4}-\d{2}-\d{2}$/.test(dia || '') || data(dia.split('-').reverse().join('/')) !== dia || !/^\d{4}-(0[1-9]|1[0-2])$/.test(mes || '') || resumosExistentes().has(ref)) { desenhar(); return; }
     if (!confirm('O resumo indica ' + d.count + ' passagem(ns) de ' + v.vplaca + ' sem data ou praça detalhada. Conferiu que ' + reais(d.cents) + ' ainda não foi lançado? Salvar em ' + dia.split('-').reverse().join('/') + ', competência ' + mes.slice(5) + '/' + mes.slice(0,4) + '?')) return;
-    salvando = true;
     var registro = { id:'cus-ped-res-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,9), data:dia, competencia:mes, veiculo:v.vplaca, motorista:v.vmotorista || '', categoria:'Pedágio', tipo:'variavel', descricao:'Pedágio do resumo · ' + d.count + ' passagem(ns) sem detalhe', valor:d.cents / 100, parcelas:1, status:'Realizado', rateio:'nao', observacao:'Extrato ' + arquivo + ' · diferença do resumo sem data/praça das passagens; data do lançamento informada após conferência', origem:'pedagio_resumo', referenciaResumo:ref, atualizadoEm:new Date().toISOString() };
-    db.custos.push(registro);
-    try {
-      if (typeof salvarNuvem !== 'function') throw new Error('Gravação indisponível.');
-      var ok = await salvarNuvem(['custos']);
-      if (ok === false) throw new Error('Gravação não confirmada.');
-      desenhar(); if (typeof window.renderCustosFrota === 'function') window.renderCustosFrota();
-    } catch (err) {
-      var ix = db.custos.indexOf(registro); if (ix >= 0) db.custos.splice(ix,1);
-      alert('Não foi possível salvar o lançamento. Confira a conexão e tente novamente.');
-      desenhar();
-    } finally { salvando = false; }
+    await gravar(registro, { resumo:i });
   }
   async function confirmar(i) {
     if (salvando || typeof window.fmModuloCarregado !== 'function' || !window.fmModuloCarregado('custos') || !window.fmModuloCarregado('veiculos')) return;
@@ -218,19 +248,8 @@
     if (!v || texto(v.vstatus).toUpperCase() === 'VENDIDO' || !detalhes.length || !x.dataOk || !mes || x.meses.indexOf(mes) < 0) { desenhar(); return; }
     var passagens = detalhes.filter(function (d) { return d.natureza !== 'devolucao'; }).length, creditos = detalhes.length - passagens;
     if (!confirm('Confirmar ' + v.vplaca + ' na competência ' + mes.slice(5) + '/' + mes.slice(0,4) + '?\nPassagens (' + passagens + '): ' + reais(x.bruto) + '\nDevoluções (' + creditos + '): -' + reais(x.devolucoes) + '\nCusto líquido: ' + reais(x.liquido) + (x.liquido < 0 ? '\nEste crédito reduzirá a despesa de pedágio já registrada; nenhum lançamento anterior será alterado.' : ''))) return;
-    salvando = true;
     var registro = { id:'cus-ped-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,9), data:mes + '-01', competencia:mes, veiculo:v.vplaca, motorista:v.vmotorista || '', categoria:'Pedágio', tipo:'variavel', descricao:'Pedágios ' + mes.slice(5) + '/' + mes.slice(0,4) + ' · ' + passagens + ' passagens · ' + creditos + ' devoluções', valor:x.liquido / 100, valorBrutoPedagio:x.bruto / 100, valorDevolucoesPedagio:x.devolucoes / 100, parcelas:1, status:'Realizado', rateio:'nao', observacao:'Extrato ' + arquivo + ' · conferido por placa · passagens ' + reais(x.bruto) + ' menos devoluções ' + reais(x.devolucoes), origem:'pedagio_importado', detalhesPedagio:detalhes.map(function (d) { var item = Object.assign({}, d); if (!item.data) { item.data = datasDevolucao[g.id]; item.dataInformada = true; } return item; }), atualizadoEm:new Date().toISOString() };
-    db.custos.push(registro);
-    try {
-      if (typeof salvarNuvem !== 'function') throw new Error('Gravação indisponível.');
-      var ok = await salvarNuvem(['custos']);
-      if (ok === false) throw new Error('Gravação não confirmada.');
-      desenhar(); if (typeof window.renderCustosFrota === 'function') window.renderCustosFrota();
-    } catch (err) {
-      var ix = db.custos.indexOf(registro); if (ix >= 0) db.custos.splice(ix,1);
-      alert('Não foi possível salvar o lançamento. Confira a conexão e tente novamente.');
-      desenhar();
-    } finally { salvando = false; }
+    await gravar(registro, { grupo:g.id, previa:x });
   }
   function iniciar() {
     var pane = el('cusPane-lancamentos'); if (!pane || el('cusPedArquivo')) return;
@@ -239,7 +258,7 @@
     el('cusPedArquivo').addEventListener('change', function (ev) {
       var file = ev.target.files && ev.target.files[0]; if (!file) return;
        if (salvando) { ev.target.value = ''; return; }
-       grupos = []; divergencias = []; competencias = {}; datasResumo = {}; competenciasResumo = {}; datasDevolucao = {}; cancelados = new Set(); resumosCancelados = new Set(); el('cusPedPrevia').hidden = true;
+       grupos = []; divergencias = []; mensagem = ''; competencias = {}; datasResumo = {}; competenciasResumo = {}; datasDevolucao = {}; cancelados = new Set(); resumosCancelados = new Set(); el('cusPedPrevia').hidden = true;
       if (!/\.xlsx?$/i.test(file.name) || file.size > 10 * 1024 * 1024) { alert('Selecione uma planilha Excel de até 10 MB.'); ev.target.value = ''; return; }
       file.arrayBuffer().then(function (buffer) {
         if (!window.XLSX) throw new Error('Leitor de Excel indisponível.');
