@@ -259,8 +259,9 @@ test('créditos iguais ao bruto mantêm lançamento zero e consomem as referênc
   assert.equal(api.previa(api.ler(wb, 'a.xlsx').grupos[0]).detalhes.length, 0);
 });
 test('duas placas aguardam separadamente, sem reenviar nem gravar outros módulos', async () => {
-  const retornos = [];
+  const retornos = [], status = [];
   const { api, ctx, campos, salvos, escritas, prepararBanco } = ambiente(() => new Promise((resolve, reject) => retornos.push({ resolve, reject })));
+  ctx.statusNuvem = mensagem => status.push(mensagem);
   const outroCusto = { id: 'já-no-banco', valor: 55 };
   prepararBanco([outroCusto]);
   ctx.db.preLancamentos = [{ id: 'pendente-local' }];
@@ -269,7 +270,9 @@ test('duas placas aguardam separadamente, sem reenviar nem gravar outros módulo
     ['XYZ9999', 'tag2', '11/11/2026', 'R2', 'P2', 65, 'CAMINHAO']
   ]));
   const primeira = api.confirmar(0);
+  assert.deepEqual(status, ['Salvando no banco...']);
   await new Promise(resolve => setImmediate(resolve));
+  assert.match(campos.cusPedResumo.textContent, /^Salvando no banco… ABC-1234/);
   assert.match(campos.cusPedLinhas.innerHTML, /ABC1234.*Aguardando confirmação do banco/);
   assert.match(campos.cusPedLinhas.innerHTML, /XYZ9999/);
   assert.equal(campos.cusPedArquivo.disabled, true);
@@ -277,16 +280,21 @@ test('duas placas aguardam separadamente, sem reenviar nem gravar outros módulo
   await api.confirmar(0);
   await api.confirmar(1);
   assert.equal(salvos.length, 1);
+  assert.equal(status.length, 1);
   retornos[0].resolve();
   await primeira;
+  assert.equal(status.at(-1), 'Salvo e confirmado no banco de dados');
+  assert.match(campos.cusPedResumo.textContent, /^ABC-1234: lançamento confirmado no banco/);
   assert.doesNotMatch(campos.cusPedLinhas.innerHTML, /ABC1234/);
   assert.match(campos.cusPedLinhas.innerHTML, /XYZ9999/);
   assert.equal(campos.cusPedArquivo.disabled, false);
 
   const segunda = api.confirmar(1);
+  assert.equal(status.at(-1), 'Salvando no banco...');
   await new Promise(resolve => setImmediate(resolve));
   retornos[1].reject(Object.assign(new Error('Acesso negado'), { code: 'permission-denied' }));
   await segunda;
+  assert.match(status.at(-1), /Não foi possível confirmar o pedágio no banco/);
   assert.match(campos.cusPedResumo.textContent, /XYZ9999: não foi possível salvar.*O banco recusou o acesso/);
   assert.doesNotMatch(campos.cusPedResumo.textContent, /permission-denied/);
   assert.equal(api.previa(r.grupos[1]).detalhes.length, 1);

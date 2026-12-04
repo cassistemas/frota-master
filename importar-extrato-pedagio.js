@@ -180,7 +180,9 @@
     var box = el('cusPedPrevia'); if (!box) return;
     var pend = grupos.map(previa).filter(function (x) { return x.detalhes.length; });
     var bruto = pend.reduce(function (s,x) { return s + x.bruto; },0), devolucoes = pend.reduce(function (s,x) { return s + x.devolucoes; },0);
-    el('cusPedResumo').textContent = arquivo + ' · ' + pend.length + ' pré-lançamento(s) por placa · Passagens: ' + reais(bruto) + ' · Devoluções: ' + reais(devolucoes) + ' · Líquido: ' + reais(bruto - devolucoes) + (mensagem ? ' — ' + mensagem : '');
+    var resumo = el('cusPedResumo');
+    resumo.className = salvando ? 'alert alert-info py-2 my-2' : 'cus-note';
+    resumo.textContent = (mensagem ? mensagem + ' — ' : '') + arquivo + ' · ' + pend.length + ' pré-lançamento(s) por placa · Passagens: ' + reais(bruto) + ' · Devoluções: ' + reais(devolucoes) + ' · Líquido: ' + reais(bruto - devolucoes) + '.';
     var prontoBanco = typeof window.fmModuloCarregado === 'function' && window.fmModuloCarregado('custos') && window.fmModuloCarregado('veiculos');
     var bloqueado = salvando ? ' disabled' : '';
     el('cusPedArquivo').disabled = el('cusPedCancelarTodos').disabled = !!salvando;
@@ -210,9 +212,10 @@
   }
   async function gravar(registro, operacao) {
     salvando = operacao;
-    mensagem = registro.veiculo + ': ' + aguardandoBanco.toLowerCase() + '. Não repita o lançamento.';
+    mensagem = 'Salvando no banco… ' + registro.veiculo + ': aguarde a confirmação.';
     desenhar();
-    var confirmado = false;
+    if (typeof window.statusNuvem === 'function') window.statusNuvem('Salvando no banco...', '#0d6efd');
+    var confirmado = false, jaLancado = false;
     try {
       if (typeof window.fmSalvarPedagioImportado !== 'function') throw new Error('Gravação indisponível.');
       var resultado = await window.fmSalvarPedagioImportado(registro, function (custos) { return duplicadosNoBanco(registro, custos); });
@@ -220,7 +223,8 @@
         if (!db.custos.some(function (c) { return c.id === custo.id; })) db.custos.push(custo);
       });
       confirmado = true;
-      mensagem = registro.veiculo + (resultado.jaLancado ? ': o banco já tem itens deste lançamento. Confira o que restou na prévia antes de confirmar.' : ': lançamento confirmado no banco.');
+      jaLancado = resultado.jaLancado;
+      mensagem = registro.veiculo + (jaLancado ? ': o banco já tem itens deste lançamento. Confira o que restou na prévia antes de confirmar.' : ': lançamento confirmado no banco.');
     } catch (err) {
       var codigo = texto(err && err.code).split('/').pop();
       var limite = codigo === 'custos-limite' || /maximum allowed size|maximum size|document.{0,80}too (?:large|big)|1[,.]?048[,.]?576 bytes|larger than .{0,20} bytes/i.test(texto(err && err.message));
@@ -236,6 +240,11 @@
       salvando = null;
     }
     desenhar();
+    if (typeof window.statusNuvem === 'function') {
+      if (!confirmado) window.statusNuvem('Não foi possível confirmar o pedágio no banco. Confira a prévia.', '#dc3545');
+      else if (jaLancado) window.statusNuvem('O banco já tem itens deste lançamento. Confira a prévia.', '#fd7e14');
+      else window.statusNuvem('Salvo e confirmado no banco de dados', '#198754');
+    }
     if (confirmado && typeof window.renderCustosFrota === 'function') window.renderCustosFrota(true);
   }
   async function confirmarResumo(i) {
