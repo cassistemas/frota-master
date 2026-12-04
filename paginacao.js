@@ -455,6 +455,8 @@ function corStatusMulta(status) {
     }
 }
 
+let paginaAnteriorManutencao = 1;
+
 function aplicarFiltroManutencoes(){
 
     paginaAnteriorManutencao =
@@ -1629,9 +1631,10 @@ function carregarMotoristasSelect(id){
 
 function limparFiltroManutencoes(){
 
+    const filtrosBusca = ['filtroManVeiculo', 'filtroManFornecedor'];
+
     [
-    'filtroManVeiculo',
-    'filtroManFornecedor',
+    ...filtrosBusca,
     'filtroManDataIni',
     'filtroManDataFim',
     'filtroManValorMin',
@@ -1648,6 +1651,8 @@ function limparFiltroManutencoes(){
         if(el) el.value = '';
 
     });
+
+    window.fmSincronizarValoresBuscasCadastro?.(filtrosBusca);
 
     PAGINACAO.paginas['manutencoes'] =
         paginaAnteriorManutencao || 1;

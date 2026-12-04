@@ -258,8 +258,8 @@
     });
   }
 
-  function sincronizarValores() {
-    Object.keys(CAMPOS).forEach(function (id) {
+  function sincronizarValores(ids) {
+    (Array.isArray(ids) ? ids : Object.keys(CAMPOS)).forEach(function (id) {
       var select = document.getElementById(id);
       if (!select || select.dataset.fmBuscaCadastro !== "1") return;
       var input = document.getElementById(id + "-busca");
