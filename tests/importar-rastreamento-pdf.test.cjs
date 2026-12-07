@@ -14,7 +14,7 @@ function ambiente() {
       getElementById(id) {
         if (id === 'cusPane-lancamentos') return { insertBefore: box => { painel = box; } };
         if (id === 'cusRastArquivo' && !painel) return null;
-        return campos[id] ||= { hidden: false, textContent: '', innerHTML: '', addEventListener() {} };
+        return campos[id] ||= { hidden: false, textContent: '', innerHTML: '', addEventListener(tipo, fn) { eventos[id + ':' + tipo] = fn; } };
       } },
     db: { custos: [], custosRecorrentes: [], veiculos: [{ vplaca: 'ABC-1234' }, { vplaca: 'DEF-5G67' }] },
     setTimeout() {}, alert: msg => avisos.push(msg), confirm: () => true,
@@ -41,6 +41,30 @@ const item = (valor = '4.482,43', contrato = 'G123-1') =>
 const resumo = valor => ['RESUMO', 'ABC-1234 1 4.482,43', `TOTAIS 2 ${valor}`];
 
 test('sintaxe do importador permanece válida', () => { new vm.Script(fonte); });
+test('exibe o texto extraído mesmo quando a conferência falha e limpa na próxima importação', async () => {
+  const { ctx, campos, eventos, avisos, salvos, iniciar } = ambiente();
+  assert.match(iniciar().innerHTML, /<details id="cusRastDiagnostico"[^>]* hidden>/);
+  const linha = 'ABC-1234 <b> Licença Pendente 5';
+  ctx.pdfjsLib = {
+    GlobalWorkerOptions: {},
+    getDocument: () => ({ promise: Promise.resolve({ numPages: 1, getPage: async () => ({
+      getTextContent: async () => ({ items: [{ str: linha, transform: [1, 0, 0, 1, 0, 50] }] })
+    }) }) })
+  };
+  const mudar = eventos['cusRastArquivo:change'];
+  mudar({ target: { files: [{ name: 'teste.pdf', size: 10, arrayBuffer: async () => new ArrayBuffer(10) }] } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(avisos[0], /Competência não encontrada/);
+  assert.equal(campos.cusRastDiagnostico.hidden, false);
+  assert.equal(campos.cusRastTextoPdf.value, linha);
+  assert.equal(campos.cusRastTextoPdf.innerHTML, '');
+  assert.equal(campos.cusRastPrevia.hidden, true);
+  assert.equal(ctx.db.custos.length, 0);
+  assert.equal(salvos.length, 0);
+  mudar({ target: { files: [{ name: 'outro.txt', size: 10 }] } });
+  assert.equal(campos.cusRastDiagnostico.hidden, true);
+  assert.equal(campos.cusRastTextoPdf.value, '');
+});
 test('completa leitura parcial sem repetir os itens já reconhecidos ou o resumo', () => {
   const { api, ctx } = ambiente();
   const r = api.interpretar([cab, item(), 'DEF 5G67 Serviço adicional 103,45', ...resumo('4.585,88')]);

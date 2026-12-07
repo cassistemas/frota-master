@@ -229,6 +229,10 @@
     var box = document.createElement('section'); box.className = 'cus-panel';
     box.innerHTML = '<h5>Importar demonstrativo de rastreamento / telemetria</h5><label for="cusRastArquivo">Demonstrativo em PDF</label>' +
       '<input id="cusRastArquivo" type="file" accept=".pdf,application/pdf" class="form-control" data-nao-limpar="1">' +
+      '<details id="cusRastDiagnostico" class="cus-note mt-2" hidden><summary>Ver texto extraído do PDF</summary>' +
+      '<p>Texto lido no seu navegador, antes de somar as cobranças. Se precisar reportar a diferença, copie só o cabeçalho e as linhas relevantes, sem dados sensíveis.</p>' +
+      '<label for="cusRastTextoPdf">Linhas do PDF na ordem da leitura</label>' +
+      '<textarea id="cusRastTextoPdf" class="form-control font-monospace" rows="8" readonly wrap="off" spellcheck="false"></textarea></details>' +
       '<div id="cusRastPrevia" hidden><p id="cusRastResumo" class="cus-note" aria-live="polite"></p><div id="cusRastPendencias" class="cus-note"></div>' +
       '<div class="d-flex flex-wrap gap-3 mb-2 align-items-end"><div><label for="cusRastComp">Competência</label><input id="cusRastComp" type="month" class="form-control form-control-sm"></div>' +
       '<div><label for="cusRastData">Data do lançamento</label><input id="cusRastData" type="date" class="form-control form-control-sm"></div></div>' +
@@ -241,11 +245,14 @@
       var file = ev.target.files && ev.target.files[0]; if (!file) return;
       if (salvando) { alert('Aguarde o salvamento antes de importar outro arquivo.'); ev.target.value = ''; return; }
       var atual = ++leitura;
+      var diagnostico = el('cusRastDiagnostico'), textoPdf = el('cusRastTextoPdf');
+      diagnostico.hidden = true; diagnostico.open = false; textoPdf.value = '';
       grupos = []; conferencia = null; totalPdf = NaN; desenhar();
       if (!/\.pdf$/i.test(file.name) || file.size > 15 * 1024 * 1024) { alert('Selecione um PDF de até 15 MB.'); ev.target.value = ''; return; }
       Promise.all([carregarPdfJs(), file.arrayBuffer()]).then(function (r) { return linhasPdf(r[1]); }).then(function (linhas) {
         if (atual !== leitura) return;
         if (!linhas.join('').trim()) throw new Error('Este PDF parece escaneado (só imagem, sem texto). Use o PDF original emitido pela empresa de rastreamento.');
+        textoPdf.value = linhas.join('\n'); diagnostico.hidden = false;
         var res = interpretar(linhas);
         arquivo = file.name; competenciaPdf = res.competencia; totalPdf = res.total; conferencia = res;
         grupos = res.grupos.slice(); grupos.forEach(function (g) { g.data = res.competencia + '-01'; }); el('cusRastComp').value = res.competencia; el('cusRastData').value = res.competencia + '-01'; desenhar();
