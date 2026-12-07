@@ -56,7 +56,7 @@ test('aba fica dentro de Diárias e não altera lançamentos de viagem', () => {
   assert.match(html, /plantoes:'FM_PLANTOES'/);
   assert.match(script, /salvarNuvem\(\['plantoes'\]\)/);
   assert.doesNotMatch(script, /db\.diarias\.(push|splice)/);
-  assert.match(html, /Object\.keys\(MAP\)\.filter\(mod => mod !== 'plantoes'\)/);
+  assert.match(html, /Object\.keys\(MAP\)\.filter\(mod => !\['plantoes', 'mobilidade'\]\.includes\(mod\)\)/);
   assert.match(html, /if\(mod === "plantoes" && n\(r\.motorista\)/);
 });
 test('seletores de plantão usam motNome do cadastro de motoristas', () => {
@@ -103,7 +103,7 @@ test('consulta oferece botão Filtrar ao lado de Limpar filtros e títulos mant�
   assert.match(script, /<div class="col-12 d-flex flex-wrap gap-2"><button type="button" class="btn btn-primary" data-pa="filtrar">Filtrar<\/button><button type="button" class="btn btn-secondary" data-pa="limpar">Limpar filtros<\/button>/);
   assert.equal((script.match(/data-pa="filtrar"/g) || []).length, 1);
   const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
-  assert.match(html, /diarias-plantao\.js\?v=20261122-feriados-independentes/);
+  assert.match(html, /diarias-plantao\.js\?v=20261208-mobilidade/);
   assert.match(script, /if \(a === 'filtrar'\) \{ pagina = 1; render\(\); return; \}/);
   assert.match(html, /id="diAbaFeriados"[^>]*>Feriados<\/button>/);
   assert.match(script, /\(edicao \? 'Editar ' : 'Novo '\) \+ \(feriados \? 'Feriado' : 'Plantão \/ Sobreaviso'\)/);

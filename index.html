@@ -21,7 +21,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
-    <link rel="stylesheet" href="./pro-ui.css?v=20261205-acoes-seguros">
+    <link rel="stylesheet" href="./pro-ui.css?v=20261208-mobilidade">
 <link rel="stylesheet" href="./estoque-pro.css?v=3">
     <link rel="stylesheet" href="./relatorios-ui.css?v=20261202-botoes-padrao">
     <link rel="stylesheet" href="./fretes-terceiros.css?v=4-alinhamento-rolagem">
@@ -499,7 +499,9 @@ Criar Conta
         <button type="button" id="diAbaViagem" class="btn btn-primary" aria-pressed="true" onclick="FMPlantao.aba('diarias')">Diárias</button>
         <button type="button" id="diAbaPlantao" class="btn btn-outline-primary" aria-pressed="false" onclick="FMPlantao.aba('plantao')">Plantão / Sobre Aviso</button>
         <button type="button" id="diAbaFeriados" class="btn btn-outline-primary" aria-pressed="false" onclick="FMPlantao.aba('feriados')">Feriados</button>
+        <button type="button" id="diAbaMobilidade" class="btn btn-outline-primary" aria-pressed="false" onclick="FMPlantao.aba('mobilidade')">Mobilidade</button>
     </nav>
+    <div id="diMobilidadeConteudo" hidden></div>
     <div id="diPlantaoConteudo" hidden></div>
     <div id="diViagemConteudo">
     <div class="glass-container">
@@ -3804,6 +3806,7 @@ const MAP={
     terceiros:'FM_TER',
     diarias:'FM_DI',
     plantoes:'FM_PLANTOES',
+    mobilidade:'FM_MOBILIDADE',
     pneus:'FM_P',
     multas:'FM_MU',
     manutencoes:'FM_MAN',
@@ -3830,8 +3833,8 @@ const MAP={
     gestaoDepreciacoes:'FM_GDEP',
     implementos:'FM_IMPL',
 };
-// Plantões herda o acesso de Diárias, sem virar um módulo independente no menu.
-const MODULOS = Object.keys(MAP).filter(mod => mod !== 'plantoes').concat(['manual']);
+// Plantões e Mobilidade herdam o acesso de Diárias, sem módulos próprios no menu.
+const MODULOS = Object.keys(MAP).filter(mod => !['plantoes', 'mobilidade'].includes(mod)).concat(['manual']);
 let db={}
 let chart
 let usuarioLogado = null;
@@ -4083,7 +4086,9 @@ function salvarNuvem(modulos, opcoes){
         return fmAssinaturaModulo(db[mod]) !== window.fmAssinaturasBanco[mod];
     });
     if(preLancamentosAlterados && alvos.indexOf('preLancamentos') === -1) alvos.push('preLancamentos');
-    alvos = alvos.filter(function(mod, i){ return Array.isArray(db[mod]) && alvos.indexOf(mod) === i; });
+    // Os lançamentos de Mobilidade são gravados em transação para evitar
+    // duplicidade de dias e alterações sobre uma revisão desatualizada.
+    alvos = alvos.filter(function(mod, i){ return mod !== 'mobilidade' && Array.isArray(db[mod]) && alvos.indexOf(mod) === i; });
 
     // Marca a alteracao antes de conferir a leitura. Se o usuario salvar muito
     // cedo, ela espera a primeira resposta confirmada do servidor e sera unida.
@@ -5606,6 +5611,7 @@ function iniciarSistema(){
 
 function escutarDados(modulo){
 
+    if(modulo === 'mobilidade' && (!usuarioLogado || (usuarioLogado.tipo !== 'admin' && usuarioLogado.permissoes?.diarias !== true))) return;
     if(!window.fmEscutasDados) window.fmEscutasDados = {};
     if(window.fmEscutasDados[modulo]) return;
 
@@ -5632,6 +5638,17 @@ function escutarDados(modulo){
             if(versao !== versaoCustos) return;
         }
         if(!veioDoCache && typeof window.fmBancoLeituraConfirmada === "function") window.fmBancoLeituraConfirmada();
+
+        // Mobilidade usa apenas o estado confirmado, sem mesclar filas, aplicar
+        // exclusões genéricas ou regravar o documento fora da transação.
+        if(modulo === 'mobilidade'){
+            if(veioDoCache || !usuarioLogado || (usuarioLogado.tipo !== 'admin' && usuarioLogado.permissoes?.diarias !== true)) return;
+            const dados = doc.exists ? doc.data()?.dados : [];
+            db.mobilidade = Array.isArray(dados) ? dados : [];
+            window.fmModulosCarregados.mobilidade = true;
+            window.FMMobilidade?.erroLeitura(false);
+            return;
+        }
 
         if((window.fmConfirmacaoPreEmAndamento || Date.now() < (window.fmIgnorarSnapshotConfirmacaoAte || 0)) &&
            modulo === "preLancamentos"){ 
@@ -5712,6 +5729,7 @@ function escutarDados(modulo){
             }
             if(typeof marcarRegistrosCarregados === "function") marcarRegistrosCarregados(db[modulo]);
             if(['plantoes', 'motoristas', 'veiculos'].includes(modulo) && window.FMPlantao && window.fmModuloVisivel('diarias')) window.FMPlantao.render();
+            if(modulo === 'motoristas' && window.fmModuloVisivel('diarias')) window.FMMobilidade?.render();
             if((modulo === 'tiposManutencao' || modulo === 'manutencoes') && window.FMManutencaoTipos) window.FMManutencaoTipos.preencher();
             if(modulo === 'veiculos' && typeof window.fmSincronizarKmVeiculo === 'function') window.fmSincronizarKmVeiculo();
             if(modulo === 'veiculos' && window.fmModuloVisivel('seguros')) window.FMSegurosFrota?.atualizarPlacas();
@@ -5736,6 +5754,10 @@ function escutarDados(modulo){
         }
     }, function(err){
         delete window.fmEscutasDados[modulo];
+        if(modulo === 'mobilidade'){
+            window.fmModulosCarregados.mobilidade = false;
+            window.FMMobilidade?.erroLeitura(true);
+        }
         if(typeof window.fmBancoLeituraRecusada === "function") window.fmBancoLeituraRecusada(err);
     });
     window.fmEscutasDados[modulo] = cancelarEscuta;
@@ -7392,7 +7414,7 @@ window.fmDeduplicarLista = fmDeduplicarLista;
 
 window.fmConferirDuplicados = function(){
     if(typeof auth === "undefined" || !auth.currentUser){ alert("Entre no sistema para conferir o banco."); return; }
-    var mods = fmModulosBackup();
+    var mods = fmModulosBackup().filter(function(mod){ return mod !== 'mobilidade'; });
     fmCarregarBancoParaImportacao(mods).then(function(falhas){
         if(falhas.length) throw new Error("Nao foi possivel ler: " + falhas.join(", "));
         var resumo = [], total = 0, alterados = [];
@@ -7527,6 +7549,9 @@ window.fmMesclarSnapshot = fmMesclarSnapshot;
 
 function fmModulosBackup(){
     var lista = Object.keys(typeof MAP !== "undefined" && MAP ? MAP : {});
+    if(!usuarioLogado || (usuarioLogado.tipo !== 'admin' && usuarioLogado.permissoes?.diarias !== true)){
+        lista = lista.filter(function(mod){ return mod !== 'mobilidade'; });
+    }
     ["fretes","detran"].forEach(function(m){ if(lista.indexOf(m) === -1) lista.push(m); });
     return lista;
 }
@@ -7566,8 +7591,15 @@ function fmAplicarBackup(conteudoBruto){
         return;
     }
 
+    // Uma restauração genérica poderia misturar tarifas e reativar lançamentos cancelados.
+    var notaMobilidade = '';
+    if(Array.isArray(conteudo.mobilidade)){
+        delete conteudo.mobilidade;
+        notaMobilidade = '\n\nA Mobilidade ficará como está no banco. Seus lançamentos não são restaurados por esta importação.';
+    }
     var mods = Object.keys(conteudo);
-    if(!confirm("Importar este backup?\n\nO sistema atualizará cadastros equivalentes, preservará campos preenchidos e acrescentará somente registros realmente novos.")) return;
+    if(!mods.length){ alert('Não há módulos compatíveis com esta importação.' + notaMobilidade); return; }
+    if(!confirm("Importar este backup?\n\nO sistema atualizará cadastros equivalentes, preservará campos preenchidos e acrescentará somente registros realmente novos." + notaMobilidade)) return;
     statusNuvem("Conferindo banco antes de importar...", "#0d6efd");
     var preparar = fmCarregarBancoParaImportacao(mods);
     preparar.then(function(falhasLeitura){
@@ -8498,6 +8530,14 @@ if(!usuarioLogado.nome){
 
     } else {
         window.fmSistemaIniciado = false;
+        if(window.fmEscutasDados?.mobilidade){
+            window.fmEscutasDados.mobilidade();
+            delete window.fmEscutasDados.mobilidade;
+        }
+        delete window.fmModulosCarregados.mobilidade;
+        delete window.fmAssinaturasBanco.mobilidade;
+        db.mobilidade = [];
+        window.FMMobilidade?.limparSessao();
         var botao = document.querySelector('#loginTela button[onclick="fazerLogin()"]');
         if(botao) botao.disabled = false;
     }
@@ -10223,7 +10263,8 @@ style="width:100%; height:400px; border:none;">
 <script src="./combustivel-foto.js?v=3-conferencia-ano-cupom"></script>
 <link rel="stylesheet" href="./combustivel-precos.css?v=1">
 <script src="./combustivel-precos.js?v=1"></script>
-<script src="./diarias-plantao.js?v=20261123-placas-inteiras"></script>
+<script src="./diarias-plantao.js?v=20261208-mobilidade"></script>
+<script src="./diarias-mobilidade.js?v=1"></script>
 <script src="./placas-layout.js?v=1"></script>
 
 <style>

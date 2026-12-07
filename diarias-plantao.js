@@ -304,9 +304,13 @@
     if (registros && abaAtual !== nome) {
       guardarRascunho(); abaAtual = nome; restaurarRascunho();
     } else configurarAba();
-    el('diPlantaoConteudo').hidden = !registros; el('diViagemConteudo').hidden = registros;
-    [['diAbaViagem',!registros],['diAbaPlantao',nome === 'plantao'],['diAbaFeriados',nome === 'feriados']].forEach(function (x) { var b = el(x[0]); if (!b) return; b.className = 'btn ' + (x[1] ? 'btn-primary' : 'btn-outline-primary'); b.setAttribute('aria-pressed', String(x[1])); });
+    var mobilidade = nome === 'mobilidade', painelMobilidade = el('diMobilidadeConteudo');
+    el('diPlantaoConteudo').hidden = !registros;
+    el('diViagemConteudo').hidden = registros || mobilidade;
+    if (painelMobilidade) painelMobilidade.hidden = !mobilidade;
+    [['diAbaViagem',!registros && !mobilidade],['diAbaPlantao',nome === 'plantao'],['diAbaFeriados',nome === 'feriados'],['diAbaMobilidade',mobilidade]].forEach(function (x) { var b = el(x[0]); if (!b) return; b.className = 'btn ' + (x[1] ? 'btn-primary' : 'btn-outline-primary'); b.setAttribute('aria-pressed', String(x[1])); });
     if (registros) render();
+    if (mobilidade && root.FMMobilidade) root.FMMobilidade.abrir();
   };
   root.addEventListener('fm:registros-excluidos', render);
 })(typeof window !== 'undefined' ? window : globalThis);
