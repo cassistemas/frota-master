@@ -71,6 +71,47 @@ test('reconhece as duas licenças com uma casa decimal e confere R$ 4.585,88', (
   assert.equal(api.bloqueio(), '');
   assert.equal(ctx.db.custos.length, 0);
 });
+test('reconhece R$ 5,00, R$ 5,00 e R$ 159,00 e confere o total de R$ 4.880,43', () => {
+  const { api, ctx, campos } = ambiente();
+  const totalPdf = resumo('4.880,43');
+  assert.equal(api.interpretar([cab, item('4.711,43'), ...totalPdf]).diferenca, 16900);
+  const r = api.carregar([cab, item('4.711,43'),
+    item('5', 'G123-2'), item('5', 'G123-3'), item('159', 'G123-4'),
+    ...totalPdf]);
+  api.desenhar();
+  assert.match(campos.cusRastResumo.textContent, /Leitura conferida com o total do PDF/);
+  assert.equal(r.total, 488043);
+  assert.equal(r.soma, 488043);
+  assert.equal(r.diferenca, 0);
+  assert.equal(r.pendencias.length, 0);
+  assert.equal(r.alternativas, 0);
+  assert.deepEqual(Array.from(r.grupos[0].itens, detalhe => detalhe.valor), [4711.43, 5, 5, 159]);
+  assert.equal(api.bloqueio(), '');
+  assert.equal(ctx.db.custos.length, 0);
+});
+test('valor inteiro ambíguo permanece pendente e impede gravação mesmo com o total conferido', async () => {
+  for (const linha of [
+    'G123-2 01/10/2026 123 ABC-1234 1 Plano mensal 5',
+    item('5', 'G123-2').replace('0,00 5', '5'),
+    'DEF-5G67 Serviço adicional 5'
+  ]) {
+    const { api, ctx, salvos } = ambiente();
+    const r = api.carregar([cab, item(), linha, ...resumo('4.482,43')]);
+    assert.equal(r.diferenca, 0);
+    assert.equal(r.pendencias.length, 1);
+    assert.match(api.bloqueio(), /pendentes/);
+    await api.lancar(api.grupos());
+    assert.equal(ctx.db.custos.length, 0);
+    assert.equal(salvos.length, 0);
+  }
+});
+test('não duplica o mesmo contrato quando o valor inteiro reaparece com centavos', () => {
+  const { api } = ambiente();
+  const r = api.interpretar([cab, item('5'), item('5,00'), ...resumo('10,00')]);
+  assert.equal(r.soma, 500);
+  assert.equal(r.pendencias.length, 1);
+  assert.match(r.pendencias[0].motivo, /repetido/);
+});
 test('aceita uma casa decimal na leitura alternativa e ignora subtotal e resumo', () => {
   const { api } = ambiente();
   const r = api.interpretar([cab, 'ABC-1234 Licença Acesso Gestor 1,5',
