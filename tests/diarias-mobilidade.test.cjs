@@ -251,6 +251,113 @@ test('cards e ações da lista acompanham a confirmação do banco, sem alterar 
   assert.equal(gravacoes, 3);
 });
 
+function montarMobilidade(dados) {
+  const script = fs.readFileSync(path.join(__dirname, '..', 'diarias-mobilidade.js'), 'utf8');
+  const elementos = new Map();
+  const dias = diasDoMes(mes).map(value => ({value, checked:false}));
+  const painel = {hidden:false, set innerHTML(html) {
+    this.html = html;
+    for (const [, id] of html.matchAll(/id="(mb_\w+)"/g)) {
+      const eventos = new Map();
+      elementos.set(id, {
+        value:id === 'mb_modo' ? 'dia' : '', validity:{valid:true}, eventos,
+        addEventListener: (nome, fn) => eventos.set(nome, fn), focus() {},
+        querySelectorAll: seletor => id !== 'mb_dias' ? [] : seletor === 'input:checked' ? dias.filter(d => d.checked) : dias
+      });
+    }
+  }};
+  const db = {mobilidade:dados, motoristas:[{id:'m1', motNome:'Ana'}, {id:'m2', motNome:'Bruno'}]};
+  let tentativasDeGravar = 0;
+  const contexto = {
+    document:{getElementById: id => id === 'diMobilidadeConteudo' ? painel : elementos.get(id) || null},
+    usuarioLogado:{tipo:'admin'}, db, fmModuloCarregado:() => true,
+    Date:class extends Date { constructor(...args) { super(...(args.length ? args : ['2028-02-20T12:00:00Z'])); } },
+    dbCloud:{collection() { tentativasDeGravar++; throw new Error('Operação deve ser somente local'); }}
+  };
+  vm.runInNewContext(script, contexto);
+  contexto.FMMobilidade.abrir();
+  const el = id => elementos.get('mb_' + id);
+  const disparar = (id, evento, e) => el(id).eventos.get(evento)?.(e);
+  return {el, dias, painel, disparar, db, tentativas:() => tentativasDeGravar, render:contexto.FMMobilidade.render};
+}
+
+test('Cancelar limpa um lançamento novo ou uma edição sem gravar nem mexer na competência ou na tarifa', () => {
+  const dados = salvar(valor([]).dados).dados;
+  const {el, dias, painel, disparar, db, tentativas} = montarMobilidade(dados);
+  assert.match(painel.html, /Salvar Lançamento<\/button>\s*<button type="button" id="mb_descartar"[^>]*>Cancelar<\/button>/);
+  const cards = el('totais').innerHTML;
+  const conferirLimpeza = () => {
+    assert.equal(el('titulo').textContent, 'Novo Lançamento');
+    assert.equal(el('motorista').value, '');
+    assert.equal(el('modo').value, 'dia');
+    assert.equal(el('data').value, '');
+    assert.equal(el('calendario').hidden, true);
+    assert.ok(dias.every(d => !d.checked));
+    assert.match(el('previa').textContent, /^0 Dias Selecionados/);
+    assert.equal(el('mes').value, mes);
+    assert.match(el('valor_atual').textContent, /Valor Diário Salvo: R\$\s25,01/);
+    assert.equal(el('totais').innerHTML, cards);
+    assert.strictEqual(db.mobilidade, dados);
+    assert.equal(tentativas(), 0);
+  };
+  el('motorista').value = 'm2';
+  el('data').value = mes + '-05';
+  el('modo').value = 'calendario';
+  disparar('modo', 'change');
+  dias[0].checked = true;
+  disparar('descartar', 'click');
+  conferirLimpeza();
+  disparar('lista', 'click', {target:{closest: () => ({dataset:{mbAcao:'editar', id:'l1'}})}});
+  assert.equal(el('titulo').textContent, 'Editar Lançamento');
+  assert.equal(el('motorista').value, 'm1');
+  assert.equal(dias.filter(d => d.checked).length, 2);
+  disparar('descartar', 'click');
+  conferirLimpeza();
+});
+
+test('Filtrar aplica os critérios só ao clicar, e Limpar Filtros restaura a lista sem mudar os cards', () => {
+  const dados = salvar(salvar(valor([]).dados).dados, {novoId:'l2', motorista:'Bruno', motoristaId:'m2', dias:[mes + '-15']}).dados;
+  const {el, painel, disparar, render, tentativas} = montarMobilidade(dados);
+  assert.match(painel.html, /id="mb_filtros_aplicar"[^>]*>Filtrar<\/button>\s*<button type="button" id="mb_filtros_limpar"/);
+  const cards = el('totais').innerHTML;
+  const lista = () => el('lista').innerHTML;
+  const todos = lista();
+  el('filtro_motorista').value = 'm1';
+  el('filtro_status').value = 'Pendente';
+  el('filtro_inicio').value = mes + '-29';
+  el('filtro_fim').value = mes + '-29';
+  disparar('filtro_motorista', 'change');
+  render();
+  assert.equal(lista(), todos);
+  disparar('filtros_aplicar', 'click');
+  assert.match(lista(), /<td>Ana<\/td>/);
+  assert.doesNotMatch(lista(), /<td>Bruno<\/td>/);
+  assert.match(el('filtro_info').textContent, /Exibindo 1 De 2 Lançamentos/);
+  const listaFiltrada = lista();
+  el('filtro_status').value = 'Pago';
+  disparar('filtro_status', 'change');
+  render();
+  assert.equal(lista(), listaFiltrada);
+  disparar('filtros_limpar', 'click');
+  for (const campo of ['motorista', 'status', 'inicio', 'fim']) assert.equal(el('filtro_' + campo).value, '');
+  assert.equal(el('filtro_info').textContent, '');
+  assert.equal(lista(), todos);
+  assert.equal(el('totais').innerHTML, cards);
+
+  el('filtro_status').value = 'Pago';
+  disparar('filtros_aplicar', 'click');
+  assert.match(lista(), /Nenhum Lançamento Para Os Filtros Selecionados/);
+  el('mes').value = outroMes;
+  disparar('mes', 'change');
+  assert.equal(el('filtro_status').value, '');
+  assert.equal(el('filtro_info').textContent, '');
+  assert.match(lista(), /Nenhum Lançamento Nesta Competência/);
+  el('mes').value = mes;
+  disparar('mes', 'change');
+  assert.equal(lista(), todos);
+  assert.equal(tentativas(), 0);
+});
+
 test('Mobilidade é carregada como aba de Diárias e mantém persistência separada', () => {
   const ler = nome => fs.readFileSync(path.join(__dirname, '..', nome), 'utf8');
   const html = ler('index.html');

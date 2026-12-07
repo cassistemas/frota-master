@@ -113,7 +113,18 @@
   };
   const desativado = v => v ? ' disabled' : '';
   const idsFiltros = ['mb_filtro_motorista', 'mb_filtro_status', 'mb_filtro_inicio', 'mb_filtro_fim'];
-  const limparFiltros = () => idsFiltros.forEach(id => { el(id).value = ''; });
+  let filtrosAplicados = {};
+  function limparFiltros() {
+    idsFiltros.forEach(id => { el(id).value = ''; });
+    filtrosAplicados = {};
+  }
+  function aplicarFiltros() {
+    const [motorista, status, inicio, fim] = idsFiltros.map(id => el(id).value);
+    const dataForaDoMes = idsFiltros.slice(2).some(id => !el(id).validity.valid);
+    const nomeMotorista = motorista ? el('mb_filtro_motorista').selectedOptions?.[0]?.textContent : '';
+    filtrosAplicados = {motorista, nomeMotorista, status, inicio, fim, dataForaDoMes};
+    renderLista(registrosDoMes());
+  }
   const registrosDoMes = () => lancamentos(lista(), mes).sort((a, b) => Number(!ativa(a)) - Number(!ativa(b)) || nomeBR.compare(a.motorista, b.motorista) || a.dias[0].localeCompare(b.dias[0]));
 
   function montar() {
@@ -140,7 +151,13 @@
               <div id="mb_data_campo" class="mb-campo-data"><label class="form-label" for="mb_data">Data Trabalhada</label><input id="mb_data" type="date" class="form-control" required></div>
             </div>
             <fieldset id="mb_calendario" class="mt-2" hidden><legend class="form-label fs-6">Dias Trabalhados</legend><div id="mb_dias" class="d-grid gap-2" style="grid-template-columns:repeat(7,minmax(0,1fr));max-width:36rem"></div></fieldset>
-            <div class="mb-linha mt-3"><div id="mb_previa" class="small fw-semibold me-auto" aria-live="polite"></div><button type="button" id="mb_descartar" class="btn btn-outline-secondary" hidden>Cancelar Edição</button><button type="submit" class="btn btn-success">Salvar Lançamento</button></div>
+            <div class="mb-linha mt-3">
+              <div id="mb_previa" class="small fw-semibold me-auto" aria-live="polite"></div>
+              <div class="d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-success">Salvar Lançamento</button>
+                <button type="button" id="mb_descartar" class="btn btn-outline-secondary">Cancelar</button>
+              </div>
+            </div>
           </fieldset>
         </form>
       </div>
@@ -152,7 +169,10 @@
           <div><label class="form-label" for="mb_filtro_status">Status</label><select id="mb_filtro_status" class="form-select" data-enter-ignore><option value="">Todos</option>${[...situacoes, cancelado].map(s => `<option>${s}</option>`).join('')}</select></div>
           <div class="mb-campo-data"><label class="form-label" for="mb_filtro_inicio">Data Inicial</label><input id="mb_filtro_inicio" type="date" class="form-control" data-enter-ignore></div>
           <div class="mb-campo-data"><label class="form-label" for="mb_filtro_fim">Data Final</label><input id="mb_filtro_fim" type="date" class="form-control" data-enter-ignore></div>
-          <button type="button" id="mb_filtros_limpar" class="btn btn-outline-secondary">Limpar Filtros</button>
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" id="mb_filtros_aplicar" class="btn btn-primary">Filtrar</button>
+            <button type="button" id="mb_filtros_limpar" class="btn btn-outline-secondary">Limpar Filtros</button>
+          </div>
         </div><div id="mb_filtro_info" class="small text-muted mt-2" role="status"></div></fieldset>
         <div id="mb_aviso_lista" class="small mb-2" role="status" aria-live="polite"></div>
         <dialog id="mb_confirmacao" aria-labelledby="mb_confirmacao_titulo" aria-describedby="mb_confirmacao_texto">
@@ -177,9 +197,13 @@
     el('mb_tarifa_form').addEventListener('submit', prepararTarifa);
     el('mb_tarifa_remover').addEventListener('click', removerTarifa);
     el('mb_form').addEventListener('submit', salvarLancamento);
-    el('mb_descartar').addEventListener('click', () => { limparEdicao(); aviso('Edição descartada.'); });
-    idsFiltros.forEach(id => el(id).addEventListener('change', () => renderLista(registrosDoMes())));
-    el('mb_filtros_limpar').addEventListener('click', () => { limparFiltros(); renderLista(registrosDoMes()); });
+    el('mb_descartar').addEventListener('click', () => {
+      if (ocupado) return;
+      limparEdicao(true);
+      aviso('Preenchimento descartado. Nenhum lançamento foi alterado.');
+    });
+    el('mb_filtros_aplicar').addEventListener('click', aplicarFiltros);
+    el('mb_filtros_limpar').addEventListener('click', () => { limparFiltros(); render(); });
     el('mb_lista').addEventListener('change', alterarStatus);
     el('mb_lista').addEventListener('click', executarAcao);
     const dialogo = el('mb_confirmacao');
@@ -236,11 +260,12 @@
     }
     montarDias();
   }
-  function limparEdicao() {
+  function limparEdicao(descartar = false) {
     edicao = null;
     el('mb_motorista').value = '';
+    if (descartar) el('mb_modo').value = 'dia';
     const hoje = hojeLocal();
-    el('mb_data').value = hoje.startsWith(mes + '-') ? hoje : '';
+    el('mb_data').value = !descartar && hoje.startsWith(mes + '-') ? hoje : '';
     el('mb_dias').querySelectorAll('input:checked').forEach(c => { c.checked = false; });
     atualizarModo();
     render();
@@ -274,7 +299,6 @@
     el('mb_valor_atual').textContent = !pronto() ? '' : rate ? 'Valor Diário Salvo: ' + dinheiro(rate) : 'Sem Valor Definido.';
     el('mb_valor_ajuda').textContent = erroLeitura ? 'Não foi possível carregar a Mobilidade no banco. Confira o acesso ou recarregue a página.' : !pronto() ? 'Aguardando carregamento do banco e do cadastro de motoristas…' : travado ? 'O valor do mês fica bloqueado quando há lançamentos enviados ao RH ou pagos.' : (rate ? 'O Valor Se Aplica A Todos Os Motoristas Do Mês.' : 'Você Pode Lançar Dias E Alterar O Status Para Enviadas RH Sem Valor Diário. Para Marcar Como Pago, Salve Um Valor.') + ' Digite Também Os Centavos: 2500 = R$ 25,00.';
     el('mb_titulo').textContent = edicao ? 'Editar Lançamento' : 'Novo Lançamento';
-    el('mb_descartar').hidden = !edicao;
     const sel = el('mb_motorista'), escolhido = sel.value || edicao?.motoristaId || '';
     const motoristas = new Map(cadastro().map(m => [chaveMotorista(m), m.motNome]));
     const historico = edicao && !motoristas.has(edicao.motoristaId);
@@ -299,16 +323,20 @@
     el('mb_resumo_lista').innerHTML = [...porMotorista.values()].map(({nome, dias}) => `<li>${esc(nome)}: ${diasTexto(dias)} · ${rate ? dinheiro(dias * rate) : 'Valor A Definir'}</li>`).join('');
     const filtro = el('mb_filtro_motorista'), filtroAtual = filtro.value;
     const nomesFiltro = new Map(registros.map(r => [r.motoristaId, motoristas.get(r.motoristaId) || r.motorista]));
+    const {motorista: motoristaAplicado, nomeMotorista} = filtrosAplicados;
+    // Mantém a opção visível se o último lançamento do motorista sair da lista.
+    if (motoristaAplicado && !nomesFiltro.has(motoristaAplicado)) {
+      nomesFiltro.set(motoristaAplicado, motoristas.get(motoristaAplicado) || nomeMotorista || motoristaAplicado);
+    }
     filtro.innerHTML = '<option value="">Todos</option>' + [...nomesFiltro].sort((a, b) => nomeBR.compare(a[1], b[1])).map(([id, nome]) => `<option value="${esc(id)}">${esc(nome)}</option>`).join('');
     filtro.value = nomesFiltro.has(filtroAtual) ? filtroAtual : '';
     renderLista(registros);
   }
   function renderLista(registros) {
-    const [motorista, statusFiltro, inicio, fim] = idsFiltros.map(id => el(id).value);
-    const comFiltro = motorista || statusFiltro || inicio || fim;
-    const dataForaDoMes = ['mb_filtro_inicio', 'mb_filtro_fim'].some(id => !el(id).validity.valid);
+    const {motorista, status, inicio, fim, dataForaDoMes} = filtrosAplicados;
+    const comFiltro = motorista || status || inicio || fim;
     const intervaloInvertido = inicio && fim && inicio > fim;
-    const visiveis = dataForaDoMes ? [] : filtrarLancamentos(registros, {motorista, status:statusFiltro, inicio, fim});
+    const visiveis = dataForaDoMes ? [] : filtrarLancamentos(registros, filtrosAplicados);
     el('mb_filtro_info').textContent = dataForaDoMes ? 'Informe Datas Dentro Da Competência.' : intervaloInvertido ? 'A Data Final Deve Ser Igual Ou Posterior À Data Inicial.' : comFiltro && pronto() ? `Exibindo ${visiveis.length} De ${registros.length} Lançamentos.` : '';
     const rate = baseValor;
     const desligado = desativado(!pronto() || ocupado);
@@ -430,6 +458,7 @@
   api.limparSessao = function () {
     fecharConfirmacao();
     versaoSessao++; mes = ''; edicao = null; baseValor = -1; ocupado = erroLeitura = false;
+    filtrosAplicados = {};
     if (painel()) painel().replaceChildren();
   };
 })(typeof window !== 'undefined' ? window : globalThis);
