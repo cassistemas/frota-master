@@ -2,7 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { centavos, diasDoMes, totais, aplicar } = require('../diarias-mobilidade.js');
+const vm = require('node:vm');
+const { centavos, formatarValorDigitado, diasDoMes, totais, aplicar, filtrarLancamentos } = require('../diarias-mobilidade.js');
 
 const mes = '2028-02';
 const outroMes = '2028-03';
@@ -97,6 +98,87 @@ test('dois motoristas usam a mesma tarifa e uma edição desatualizada não desf
   assert.match(desatualizado.mensagem, /mudou/);
   assert.equal(totais(enviado, mes)['Enviadas RH'], 5002);
   assert.equal(totais(enviado, mes).Pendente, 2501);
+});
+
+test('formata o valor digitado em reais sem preencher o campo vazio', () => {
+  assert.equal(formatarValorDigitado(''), '');
+  assert.match(formatarValorDigitado('2500'), /^R\$\s25,00$/);
+  assert.equal(centavos(formatarValorDigitado('R$ 1.234,56')), 123456);
+  assert.equal(centavos(formatarValorDigitado('99999999')), 99999999);
+});
+
+test('remove só a tarifa da competência e preserva dias, histórico e outros meses', () => {
+  const dados = valor(salvar(valor([], mes, 1000).dados).dados, outroMes).dados;
+  const remover = (lista, baseValor = 1000) => aplicar(lista, {acao:'remover-tarifa', mes, baseValor, agora});
+  assert.match(remover(dados, 2000).mensagem, /atualizado/);
+  for (const status of ['Enviadas RH', 'Pago']) {
+    assert.match(remover(mudar(dados, {acao:'status', status}).dados).mensagem, /pagos ou enviados ao RH/);
+  }
+  const removida = remover(dados).dados;
+  assert.deepEqual(removida, dados.slice(1));
+  assert.equal(totais(removida, mes).dias, 2);
+  assert.equal(totais(removida, mes).total, 0);
+  assert.match(mudar(removida, {acao:'status', status:'Enviadas RH'}).mensagem, /valor diário/);
+});
+
+test('combina motorista, status e intervalo inclusivo sem fatiar o lançamento ou mudar totais', () => {
+  const primeiro = salvar(valor([]).dados).dados;
+  const ambos = salvar(primeiro, {novoId:'l2', motorista:'Bruno', motoristaId:'m2', dias:[mes + '-15']}).dados;
+  const dados = mudar(ambos, {acao:'status', status:'Enviadas RH'}).dados;
+  const registros = dados.filter(r => r.tipo === 'lancamento');
+  assert.deepEqual(filtrarLancamentos(registros, {}).map(r => r._rid), ['l1', 'l2']);
+  assert.deepEqual(filtrarLancamentos(registros, {motorista:'m1', status:'Enviadas RH', inicio:mes + '-29', fim:mes + '-29'}), [registros[0]]);
+  assert.deepEqual(filtrarLancamentos(registros, {motorista:'m1', status:'Pendente'}), []);
+  assert.deepEqual(filtrarLancamentos(registros, {inicio:mes + '-02', fim:mes + '-28'}), [registros[1]]);
+  assert.deepEqual(filtrarLancamentos(registros, {inicio:mes + '-29', fim:mes + '-01'}), []);
+  assert.equal(totais(dados, mes).total, 7503);
+});
+
+test('monta competência e lançamento num bloco e exibe tarifa salva sem preencher o campo', () => {
+  const script = fs.readFileSync(path.join(__dirname, '..', 'diarias-mobilidade.js'), 'utf8');
+  const elementos = new Map();
+  const painel = {hidden:false};
+  Object.defineProperty(painel, 'innerHTML', {set(html) {
+    this.html = html;
+    for (const [, id] of html.matchAll(/id="(mb_\w+)"/g)) {
+      const eventos = new Map();
+      elementos.set(id, {value:'', validity:{valid:true}, eventos, addEventListener: (nome, fn) => eventos.set(nome, fn), querySelectorAll() { return []; }});
+    }
+  }});
+  elementos.set('diMobilidadeConteudo', painel);
+  const meses = ['2028-02', '2028-03'];
+  const dados = meses.map(competencia => ({tipo:'tarifa', competencia, valorCentavos:1000}));
+  const contexto = {
+    document:{getElementById: id => elementos.get(id) || null},
+    usuarioLogado:{tipo:'admin'}, db:{mobilidade:dados, motoristas:[]}, fmModuloCarregado:() => true,
+    Date:class extends Date { constructor(...args) { super(...(args.length ? args : ['2028-02-20T12:00:00Z'])); } }
+  };
+  vm.runInNewContext(script, contexto);
+  contexto.FMMobilidade.abrir();
+  assert.match(painel.html, /id="mb_bloco"[^>]*>[\s\S]*?id="mb_mes"[\s\S]*?id="mb_tarifa_form"[\s\S]*?id="mb_form"[\s\S]*?<\/form>\s*<\/div>\s*<div id="mb_totais"/);
+  assert.match(painel.html, /Salvar Lançamento/);
+  assert.equal(elementos.get('mb_valor').value, '');
+  assert.match(elementos.get('mb_valor_atual').textContent, /Valor Diário Salvo: R\$\s10,00/);
+  assert.equal(elementos.get('mb_campos').disabled, false);
+  assert.equal(elementos.get('mb_tarifa_remover').hidden, false);
+  const campo = elementos.get('mb_valor');
+  campo.value = '2500';
+  campo.eventos.get('input')({target:campo, inputType:'insertText'});
+  assert.match(campo.value, /^R\$\s25,00$/);
+  contexto.FMMobilidade.render();
+  assert.match(campo.value, /^R\$\s25,00$/);
+  const competencia = elementos.get('mb_mes');
+  elementos.get('mb_filtro_status').value = 'Pendente';
+  competencia.value = meses[1];
+  competencia.eventos.get('change')();
+  assert.equal(elementos.get('mb_filtro_status').value, '');
+  assert.equal(campo.value, '');
+  assert.match(elementos.get('mb_valor_atual').textContent, /Valor Diário Salvo: R\$\s10,00/);
+  dados.length = 0;
+  contexto.FMMobilidade.render();
+  assert.equal(elementos.get('mb_valor').value, '');
+  assert.match(elementos.get('mb_valor_atual').textContent, /Sem Valor Definido/);
+  assert.equal(elementos.get('mb_tarifa_remover').hidden, true);
 });
 
 test('Mobilidade é carregada como aba de Diárias e mantém persistência separada', () => {

@@ -18,6 +18,18 @@
     const n = Number(reais) * 100 + Number((decimal + '00').slice(0, 2));
     return Number.isSafeInteger(n) ? n : NaN;
   }
+  function formatarValorDigitado(v) {
+    const digitos = String(v).replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    return digitos ? moeda.format(Number(digitos.slice(0, 8)) / 100) : '';
+  }
+  function filtrarLancamentos(registros, {motorista, status, inicio, fim}) {
+    if (!(motorista || status || inicio || fim)) return registros;
+    if (inicio && fim && inicio > fim) return [];
+    return registros.filter(r => (!motorista || r.motoristaId === motorista) &&
+      (!status || r.status === status) && (!(inicio || fim) ||
+      r.dias.some(dia => (!inicio || dia >= inicio) && (!fim || dia <= fim))));
+  }
+  const tarifaBloqueada = registros => registros.some(r => r.status === 'Pago' || r.status === 'Enviadas RH');
   function diasDoMes(mes) {
     if (!mesValido(mes)) return [];
     const fim = new Date(mes + '-01T12:00:00Z');
@@ -42,11 +54,13 @@
     const atualizar = (r, i) => ({dados:i < 0 ? lista.concat(r) : lista.map((x, j) => i === j ? r : x)});
     if (!mesValido(op.mes)) return falha('Selecione uma competência válida.');
     const regs = lancamentos(lista, op.mes), rate = tarifa(lista, op.mes);
-    if (op.acao === 'tarifa') {
-      if (!Number.isSafeInteger(op.valor) || op.valor <= 0 || op.valor > 99999999) return falha('Informe um valor diário entre R$ 0,01 e R$ 999.999,99.');
-      if ((rate?.valorCentavos || 0) !== op.baseValor) return falha('O valor do mês foi atualizado. Confira o valor atual antes de salvar novamente.');
+    const removerTarifa = op.acao === 'remover-tarifa';
+    if (op.acao === 'tarifa' || removerTarifa) {
+      if (!removerTarifa && (!Number.isSafeInteger(op.valor) || op.valor <= 0 || op.valor > 99999999)) return falha('Informe um valor diário entre R$ 0,01 e R$ 999.999,99.');
+      if ((rate?.valorCentavos || 0) !== op.baseValor) return falha('O valor do mês foi atualizado. Confira o valor atual antes de tentar novamente.');
+      if (tarifaBloqueada(regs)) return falha('O valor diário não pode ser alterado ou removido se houver lançamentos pagos ou enviados ao RH neste mês.');
+      if (removerTarifa) return {dados:rate ? lista.filter(x => x !== rate) : lista};
       if (rate?.valorCentavos === op.valor) return {dados:lista};
-      if (regs.some(r => r.status === 'Pago' || r.status === 'Enviadas RH')) return falha('O valor diário só pode ser alterado quando não há lançamentos pagos ou enviados ao RH neste mês.');
       return atualizar({_rid:'mobilidade-tarifa-' + op.mes, tipo:'tarifa', competencia:op.mes, valorCentavos:op.valor, _alteradoEm:op.agora}, lista.indexOf(rate));
     }
     const r = op.id ? regs.find(x => x._rid === op.id) : null;
@@ -76,7 +90,7 @@
     if (repetidos.length) return falha('Já existe lançamento para este motorista em: ' + repetidos.map(d => d.split('-').reverse().join('/')).join(', ') + '. Retire as datas repetidas ou edite o lançamento existente.');
     return atualizar({...r, _rid:r ? r._rid : op.novoId, tipo:'lancamento', competencia:op.mes, motoristaId:op.motoristaId, motorista:op.motorista, dias, status:r ? r.status : 'Pendente', _alteradoEm:op.agora}, lista.indexOf(r));
   }
-  const api = {centavos, diasDoMes, totais, aplicar};
+  const api = {centavos, formatarValorDigitado, diasDoMes, totais, aplicar, filtrarLancamentos};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
   root.FMMobilidade = api;
@@ -94,48 +108,65 @@
   let mes = '', edicao = null, baseValor = 0, ocupado = false, erroLeitura = false, versaoSessao = 0;
   const aviso = texto => { el('mb_aviso').textContent = texto; };
   const desativado = v => v ? ' disabled' : '';
+  const idsFiltros = ['mb_filtro_motorista', 'mb_filtro_status', 'mb_filtro_inicio', 'mb_filtro_fim'];
+  const limparFiltros = () => idsFiltros.forEach(id => { el(id).value = ''; });
+  const registrosDoMes = () => lancamentos(lista(), mes).sort((a, b) => Number(!ativa(a)) - Number(!ativa(b)) || nomeBR.compare(a.motorista, b.motorista) || a.dias[0].localeCompare(b.dias[0]));
 
   function montar() {
     if (el('mb_mes')) return;
     painel().innerHTML = `
       <p class="text-muted">Registre os dias trabalhados para calcular o auxílio-combustível. Esta aba não realiza pagamentos nem lança custos automaticamente.</p>
       <div id="mb_aviso" class="small mb-3" role="status" aria-live="polite"></div>
-      <div class="glass-container">
-        <h4>Competência e valor diário</h4>
-        <div class="row g-3 align-items-end">
-          <div class="col-12 col-sm-5 col-lg-3"><label class="form-label" for="mb_mes">Competência</label><input type="month" class="form-control" id="mb_mes" required></div>
-          <div class="col"><form id="mb_tarifa_form"><div class="row g-2 align-items-end">
-            <div class="col-12 col-sm-6 col-lg-5"><label class="form-label" for="mb_valor">Valor por dia (R$) <span class="text-muted">· opcional para lançar dias</span></label><input id="mb_valor" class="form-control" inputmode="decimal" placeholder="Ex.: 25,00" maxlength="16" required aria-describedby="mb_valor_ajuda"></div>
-            <div class="col-auto"><button id="mb_tarifa_salvar" class="btn btn-primary" type="submit">Salvar valor diário</button></div>
-          </div></form></div>
+      <div id="mb_bloco" class="glass-container">
+        <h4 id="mb_titulo">Novo Lançamento</h4>
+        <div class="mb-linha mb-linha-valor">
+          <div><label class="form-label" for="mb_mes">Competência</label><input type="month" class="form-control" id="mb_mes" data-enter-ignore required></div>
+          <form id="mb_tarifa_form" class="mb-linha">
+            <div class="mb-campo-valor"><label class="form-label" for="mb_valor">Valor Diário (R$)</label><input id="mb_valor" class="form-control" inputmode="numeric" placeholder="Opcional" maxlength="16" autocomplete="off" required aria-describedby="mb_valor_atual mb_valor_ajuda"></div>
+            <button id="mb_tarifa_salvar" class="btn btn-primary" type="submit">Salvar Valor Diário</button>
+            <button id="mb_tarifa_remover" class="btn btn-outline-danger" type="button" hidden>Remover Valor Diário</button>
+          </form>
         </div>
-        <div id="mb_valor_ajuda" class="small text-muted mt-2"></div>
+        <div class="small mt-2"><strong id="mb_valor_atual"></strong> <span id="mb_valor_ajuda" class="text-muted"></span></div>
+        <form id="mb_form" class="mt-3" aria-labelledby="mb_titulo">
+          <fieldset id="mb_campos">
+            <div class="mb-linha">
+              <div class="mb-campo-motorista"><label class="form-label" for="mb_motorista">Motorista</label><select id="mb_motorista" class="form-select" required></select></div>
+              <div class="mb-campo-modo"><label class="form-label" for="mb_modo">Como Lançar</label><select id="mb_modo" class="form-select"><option value="dia">Dia A Dia</option><option value="calendario">Vários Dias (Calendário)</option></select></div>
+              <div id="mb_data_campo" class="mb-campo-data"><label class="form-label" for="mb_data">Data Trabalhada</label><input id="mb_data" type="date" class="form-control" required></div>
+            </div>
+            <fieldset id="mb_calendario" class="mt-2" hidden><legend class="form-label fs-6">Dias Trabalhados</legend><div id="mb_dias" class="d-grid gap-2" style="grid-template-columns:repeat(7,minmax(0,1fr));max-width:36rem"></div></fieldset>
+            <div class="mb-linha mt-3"><div id="mb_previa" class="small fw-semibold me-auto" aria-live="polite"></div><button type="button" id="mb_descartar" class="btn btn-outline-secondary" hidden>Cancelar Edição</button><button type="submit" class="btn btn-success">Salvar Lançamento</button></div>
+          </fieldset>
+        </form>
       </div>
-      <form id="mb_form" class="glass-container" aria-labelledby="mb_titulo">
-        <h4 id="mb_titulo">Novo lançamento</h4>
-        <fieldset id="mb_campos">
-          <div class="row g-3">
-            <div class="col-12 col-lg-5"><label class="form-label" for="mb_motorista">Motorista</label><select id="mb_motorista" class="form-select" required></select></div>
-            <div class="col-12 col-sm-6 col-lg-4"><label class="form-label" for="mb_modo">Como lançar</label><select id="mb_modo" class="form-select"><option value="dia">Dia a dia</option><option value="calendario">Vários dias (calendário)</option></select></div>
-            <div id="mb_data_campo" class="col-12 col-sm-6 col-lg-3"><label class="form-label" for="mb_data">Data trabalhada</label><input id="mb_data" type="date" class="form-control" required></div>
-            <fieldset id="mb_calendario" class="col-12" hidden><legend class="form-label fs-6">Dias trabalhados</legend><div id="mb_dias" class="d-grid gap-2" style="grid-template-columns:repeat(7,minmax(0,1fr));max-width:36rem"></div></fieldset>
-          </div>
-          <div id="mb_previa" class="small fw-semibold mt-3" aria-live="polite"></div>
-          <div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><button type="button" id="mb_descartar" class="btn btn-outline-secondary" hidden>Cancelar edição</button><button type="submit" class="btn btn-success">Salvar lançamento</button></div>
-        </fieldset>
-      </form>
       <div id="mb_totais" class="row g-3 mb-3"></div>
-      <details id="mb_resumo_motoristas" class="glass-container" hidden><summary class="fw-semibold">Resumo por motorista</summary><ul id="mb_resumo_lista" class="mb-0 mt-2"></ul></details>
-      <div class="glass-container"><h4>Lançamentos da competência</h4><div class="table-responsive"><table class="table align-middle" data-sem-relatorio>
-        <thead><tr><th>Motorista</th><th>Dias trabalhados</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead><tbody id="mb_lista"></tbody>
-      </table></div></div>`;
+      <details id="mb_resumo_motoristas" class="glass-container" hidden><summary class="fw-semibold">Resumo Por Motorista</summary><ul id="mb_resumo_lista" class="mb-0 mt-2"></ul></details>
+      <div class="glass-container"><h4>Lançamentos Da Competência</h4>
+        <fieldset class="mb-3"><legend class="fs-6 fw-semibold">Filtros</legend><div class="mb-linha">
+          <div class="mb-campo-motorista"><label class="form-label" for="mb_filtro_motorista">Motorista</label><select id="mb_filtro_motorista" class="form-select" data-enter-ignore></select></div>
+          <div><label class="form-label" for="mb_filtro_status">Status</label><select id="mb_filtro_status" class="form-select" data-enter-ignore><option value="">Todos</option>${[...situacoes, cancelado].map(s => `<option>${s}</option>`).join('')}</select></div>
+          <div class="mb-campo-data"><label class="form-label" for="mb_filtro_inicio">Data Inicial</label><input id="mb_filtro_inicio" type="date" class="form-control" data-enter-ignore></div>
+          <div class="mb-campo-data"><label class="form-label" for="mb_filtro_fim">Data Final</label><input id="mb_filtro_fim" type="date" class="form-control" data-enter-ignore></div>
+          <button type="button" id="mb_filtros_limpar" class="btn btn-outline-secondary">Limpar Filtros</button>
+        </div><div id="mb_filtro_info" class="small text-muted mt-2" role="status"></div></fieldset>
+        <div class="table-responsive"><table class="table align-middle" data-sem-relatorio>
+          <thead><tr><th>Motorista</th><th>Dias Trabalhados</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead><tbody id="mb_lista"></tbody>
+        </table></div></div>`;
     el('mb_mes').addEventListener('change', trocarMes);
     el('mb_modo').addEventListener('change', atualizarModo);
     el('mb_data').addEventListener('input', renderPrevia);
     el('mb_dias').addEventListener('change', renderPrevia);
+    el('mb_valor').addEventListener('input', e => {
+      const valor = formatarValorDigitado(e.target.value);
+      e.target.value = e.inputType?.startsWith('delete') && centavos(valor) === 0 ? '' : valor;
+    });
     el('mb_tarifa_form').addEventListener('submit', prepararTarifa);
+    el('mb_tarifa_remover').addEventListener('click', removerTarifa);
     el('mb_form').addEventListener('submit', salvarLancamento);
     el('mb_descartar').addEventListener('click', () => { limparEdicao(); aviso('Edição descartada.'); });
+    idsFiltros.forEach(id => el(id).addEventListener('change', () => renderLista(registrosDoMes())));
+    el('mb_filtros_limpar').addEventListener('click', () => { limparFiltros(); renderLista(registrosDoMes()); });
     el('mb_lista').addEventListener('change', alterarStatus);
     el('mb_lista').addEventListener('click', executarAcao);
   }
@@ -159,13 +190,15 @@
   }
   function renderPrevia() {
     const n = diasSelecionados().length;
-    const resumo = baseValor > 0 ? dinheiro(n * baseValor) : 'Valor diário ainda não definido';
-    el('mb_previa').textContent = `${n} ${n === 1 ? 'dia selecionado' : 'dias selecionados'} · ${resumo}`;
+    const resumo = baseValor > 0 ? dinheiro(n * baseValor) : 'Sem Valor Definido';
+    el('mb_previa').textContent = `${n} ${n === 1 ? 'Dia Selecionado' : 'Dias Selecionados'} · ${resumo}`;
   }
   function prepararDatas() {
     const dias = diasDoMes(mes);
-    el('mb_data').min = dias[0];
-    el('mb_data').max = dias[dias.length - 1];
+    for (const id of ['mb_data', 'mb_filtro_inicio', 'mb_filtro_fim']) {
+      el(id).min = dias[0];
+      el(id).max = dias[dias.length - 1];
+    }
     montarDias();
   }
   function limparEdicao() {
@@ -182,7 +215,8 @@
     if (!mesValido(novo)) { el('mb_mes').value = mes; return; }
     if (novo === mes) return;
     mes = novo;
-    baseValor = -1;
+    el('mb_valor').value = '';
+    limparFiltros();
     prepararDatas();
     limparEdicao();
     aviso('');
@@ -192,28 +226,30 @@
     const rate = tarifa(lista(), mes)?.valorCentavos || 0;
     if (rate !== baseValor) {
       baseValor = rate;
-      el('mb_valor').value = rate ? (rate / 100).toFixed(2).replace('.', ',') : '';
+      el('mb_valor').value = '';
     }
-    const registros = lancamentos(lista(), mes).slice().sort((a, b) => Number(!ativa(a)) - Number(!ativa(b)) || nomeBR.compare(a.motorista, b.motorista) || a.dias[0].localeCompare(b.dias[0]));
-    const travado = registros.some(r => r.status === 'Pago' || r.status === 'Enviadas RH');
+    const registros = registrosDoMes();
+    const travado = tarifaBloqueada(registros);
     const podeGravar = pronto() && !ocupado;
     el('mb_mes').disabled = ocupado;
     el('mb_campos').disabled = !podeGravar;
-    el('mb_valor').disabled = el('mb_tarifa_salvar').disabled = !podeGravar || travado;
-    el('mb_valor_ajuda').textContent = erroLeitura ? 'Não foi possível carregar a Mobilidade no banco. Confira o acesso ou recarregue a página.' : !pronto() ? 'Aguardando carregamento do banco e do cadastro de motoristas…' : travado ? 'O valor do mês fica bloqueado quando há lançamentos enviados ao RH ou pagos.' : rate ? 'O mesmo valor se aplica a todos os motoristas deste mês.' : 'Você pode lançar os dias agora e definir depois o valor diário, que será igual para todos deste mês. O valor é necessário apenas para enviar ao RH ou marcar como pago.';
-    el('mb_titulo').textContent = edicao ? 'Editar lançamento' : 'Novo lançamento';
+    el('mb_valor').disabled = el('mb_tarifa_salvar').disabled = el('mb_tarifa_remover').disabled = !podeGravar || travado;
+    el('mb_tarifa_remover').hidden = !rate;
+    el('mb_valor_atual').textContent = !pronto() ? '' : rate ? 'Valor Diário Salvo: ' + dinheiro(rate) : 'Sem Valor Definido.';
+    el('mb_valor_ajuda').textContent = erroLeitura ? 'Não foi possível carregar a Mobilidade no banco. Confira o acesso ou recarregue a página.' : !pronto() ? 'Aguardando carregamento do banco e do cadastro de motoristas…' : travado ? 'O valor do mês fica bloqueado quando há lançamentos enviados ao RH ou pagos.' : (rate ? 'O valor se aplica a todos os motoristas do mês.' : 'O preenchimento é opcional para lançar dias.') + ' Digite também os centavos: 2500 = R$ 25,00.';
+    el('mb_titulo').textContent = edicao ? 'Editar Lançamento' : 'Novo Lançamento';
     el('mb_descartar').hidden = !edicao;
     const sel = el('mb_motorista'), escolhido = sel.value || edicao?.motoristaId || '';
     const motoristas = new Map(cadastro().map(m => [chaveMotorista(m), m.motNome]));
     const historico = edicao && !motoristas.has(edicao.motoristaId);
-    sel.innerHTML = '<option value="">Selecione um motorista cadastrado</option>' +
+    sel.innerHTML = '<option value="">Selecione Um Motorista Cadastrado</option>' +
       [...motoristas].map(([id, nome]) => `<option value="${esc(id)}">${esc(nome)}</option>`).join('') +
-      (historico ? `<option value="${esc(edicao.motoristaId)}">${esc(edicao.motorista)} (não está no cadastro)</option>` : '');
+      (historico ? `<option value="${esc(edicao.motoristaId)}">${esc(edicao.motorista)} (Fora Do Cadastro)</option>` : '');
     sel.value = escolhido;
     renderPrevia();
     const t = totais(lista(), mes);
-    const totalEmReais = c => rate ? dinheiro(c) : 'Sem valor definido';
-    el('mb_totais').innerHTML = [['Dias trabalhados',t.dias], ['Pendente',totalEmReais(t.Pendente)], ['Enviadas RH',totalEmReais(t['Enviadas RH'])], ['Pago',totalEmReais(t.Pago)], ['Total a pagar',totalEmReais(t.aPagar)], ['Total do mês',totalEmReais(t.total)]].map(([nome, valor]) => `<div class="col-6 col-lg-4 col-xl-2"><div class="stat-card h-100"><h6>${nome}</h6><h4>${esc(valor)}</h4></div></div>`).join('');
+    const totalEmReais = c => rate ? dinheiro(c) : 'Sem Valor Definido';
+    el('mb_totais').innerHTML = [['Dias Trabalhados',t.dias], ['Pendente',totalEmReais(t.Pendente)], ['Enviadas RH',totalEmReais(t['Enviadas RH'])], ['Pago',totalEmReais(t.Pago)], ['Total A Pagar',totalEmReais(t.aPagar)], ['Total Do Mês',totalEmReais(t.total)]].map(([nome, valor]) => `<div class="col-6 col-lg-4 col-xl-2"><div class="stat-card h-100"><h6>${nome}</h6><h4>${esc(valor)}</h4></div></div>`).join('');
     const porMotorista = new Map();
     for (const r of registros.filter(ativa)) {
       const resumo = porMotorista.get(r.motoristaId) || {nome:motoristas.get(r.motoristaId) || r.motorista, dias:0};
@@ -221,16 +257,31 @@
       porMotorista.set(r.motoristaId, resumo);
     }
     el('mb_resumo_motoristas').hidden = !porMotorista.size;
-    el('mb_resumo_lista').innerHTML = [...porMotorista.values()].map(({nome, dias}) => `<li>${esc(nome)}: ${dias} ${dias === 1 ? 'dia' : 'dias'} · ${totalEmReais(dias * rate)}</li>`).join('');
-    el('mb_lista').innerHTML = registros.map(r => {
-      const id = esc(r._rid), desligado = desativado(!podeGravar), ativo = ativa(r);
-      const valor = ativo ? totalEmReais(r.dias.length * rate) : r.valorCanceladoCentavos == null ? 'Sem valor definido' : dinheiro(r.valorCanceladoCentavos);
+    el('mb_resumo_lista').innerHTML = [...porMotorista.values()].map(({nome, dias}) => `<li>${esc(nome)}: ${dias} ${dias === 1 ? 'Dia' : 'Dias'} · ${totalEmReais(dias * rate)}</li>`).join('');
+    const filtro = el('mb_filtro_motorista'), filtroAtual = filtro.value;
+    const nomesFiltro = new Map(registros.map(r => [r.motoristaId, motoristas.get(r.motoristaId) || r.motorista]));
+    filtro.innerHTML = '<option value="">Todos</option>' + [...nomesFiltro].sort((a, b) => nomeBR.compare(a[1], b[1])).map(([id, nome]) => `<option value="${esc(id)}">${esc(nome)}</option>`).join('');
+    filtro.value = nomesFiltro.has(filtroAtual) ? filtroAtual : '';
+    renderLista(registros);
+  }
+  function renderLista(registros) {
+    const [motorista, statusFiltro, inicio, fim] = idsFiltros.map(id => el(id).value);
+    const comFiltro = motorista || statusFiltro || inicio || fim;
+    const dataForaDoMes = ['mb_filtro_inicio', 'mb_filtro_fim'].some(id => !el(id).validity.valid);
+    const intervaloInvertido = inicio && fim && inicio > fim;
+    const visiveis = dataForaDoMes ? [] : filtrarLancamentos(registros, {motorista, status:statusFiltro, inicio, fim});
+    el('mb_filtro_info').textContent = dataForaDoMes ? 'Informe Datas Dentro Da Competência.' : intervaloInvertido ? 'A Data Final Deve Ser Igual Ou Posterior À Data Inicial.' : comFiltro && pronto() ? `Exibindo ${visiveis.length} De ${registros.length} Lançamentos.` : '';
+    const rate = baseValor;
+    const desligado = desativado(!pronto() || ocupado);
+    el('mb_lista').innerHTML = visiveis.map(r => {
+      const id = esc(r._rid), ativo = ativa(r);
+      const valor = ativo ? (rate ? dinheiro(r.dias.length * rate) : 'Sem Valor Definido') : r.valorCanceladoCentavos == null ? 'Sem Valor Definido' : dinheiro(r.valorCanceladoCentavos);
       const data = r.dias.map(dataBR).join(', ');
-      const status = ativo ? `<select class="form-select form-select-sm fm-status-rapido fm-status-plantao fm-status-cor-${statusCor[r.status]}" data-mb-status="${id}" aria-label="Status de ${esc(r.motorista)} em ${esc(data)}"${desligado}>${situacoes.map(s => `<option value="${esc(s)}"${s === r.status ? ' selected' : ''}${desativado(!rate && s !== 'Pendente')}>${s}</option>`).join('')}</select>` : '<span class="badge text-bg-secondary">Cancelado</span>';
-      const acoesAtivo = ativo ? `<button type="button" class="btn btn-sm btn-outline-primary" data-mb-acao="editar" data-id="${id}"${desligado}>Editar</button><button type="button" class="btn btn-sm btn-outline-danger" data-mb-acao="cancelar" data-id="${id}"${desligado}>Cancelar lançamento</button>` : '';
+      const status = ativo ? `<select class="form-select form-select-sm fm-status-rapido fm-status-plantao fm-status-cor-${statusCor[r.status]}" data-mb-status="${id}" aria-label="Status de ${esc(r.motorista)} em ${esc(data)}" data-enter-ignore${desligado}>${situacoes.map(s => `<option value="${esc(s)}"${s === r.status ? ' selected' : ''}${desativado(!rate && s !== 'Pendente')}>${s}</option>`).join('')}</select>` : '<span class="badge text-bg-secondary">Cancelado</span>';
+      const acoesAtivo = ativo ? `<button type="button" class="btn btn-sm btn-outline-primary" data-mb-acao="editar" data-id="${id}"${desligado}>Editar</button><button type="button" class="btn btn-sm btn-outline-danger" data-mb-acao="cancelar" data-id="${id}"${desligado}>Cancelar Lançamento</button>` : '';
       const acoes = r.status !== 'Pago' ? `<div class="d-flex flex-wrap gap-2">${acoesAtivo}<button type="button" class="btn btn-sm btn-outline-danger" data-mb-acao="excluir" data-id="${id}"${desligado}>Excluir</button></div>` : '—';
-      return `<tr><td>${esc(r.motorista)}</td><td><strong>${r.dias.length} ${r.dias.length === 1 ? 'dia' : 'dias'}</strong><div class="small text-muted">${esc(data)}</div></td><td class="text-nowrap">${valor}</td><td>${status}</td><td>${acoes}</td></tr>`;
-    }).join('') || `<tr><td colspan="5">${pronto() ? 'Nenhum lançamento nesta competência.' : 'Dados ainda não confirmados pelo banco.'}</td></tr>`;
+      return `<tr><td>${esc(r.motorista)}</td><td><strong>${r.dias.length} ${r.dias.length === 1 ? 'Dia' : 'Dias'}</strong><div class="small text-muted">${esc(data)}</div></td><td class="text-nowrap">${valor}</td><td>${status}</td><td>${acoes}</td></tr>`;
+    }).join('') || `<tr><td colspan="5">${!pronto() ? 'Dados Ainda Não Confirmados Pelo Banco.' : comFiltro || dataForaDoMes ? 'Nenhum Lançamento Para Os Filtros Selecionados.' : 'Nenhum Lançamento Nesta Competência.'}</td></tr>`;
   }
   function registro(id) { return lancamentos(lista(), mes).find(r => r._rid === id); }
   async function gravar(op, sucesso, depois) {
@@ -264,8 +315,14 @@
   }
   function prepararTarifa(e) {
     e.preventDefault();
-    const valor = centavos(el('mb_valor').value);
-    gravar({acao:'tarifa', valor, baseValor}, 'Valor diário salvo nesta competência.');
+    const campo = el('mb_valor');
+    const valor = centavos(campo.value);
+    gravar({acao:'tarifa', valor, baseValor}, 'Valor diário salvo nesta competência.', () => { campo.value = ''; });
+  }
+  function removerTarifa() {
+    if (!baseValor || ocupado || !pronto() || !habilitado()) return;
+    if (!root.confirm('Remover o valor diário desta competência? Os dias lançados serão mantidos.')) return;
+    gravar({acao:'remover-tarifa', baseValor}, 'Valor diário removido. Os dias lançados foram mantidos.', () => { el('mb_valor').value = ''; });
   }
   function salvarLancamento(e) {
     e.preventDefault();
@@ -281,6 +338,7 @@
       if (lancamentoDiario) {
         el('mb_motorista').value = selecionado;
         el('mb_data').value = '';
+        renderPrevia();
       }
     });
   }

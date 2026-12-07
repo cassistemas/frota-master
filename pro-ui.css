@@ -873,6 +873,26 @@ td.fm-acoes-celula :is(.cus-history-actions, .fixos-actions) {
 :is(#diPlantaoConteudo, #diMobilidadeConteudo) .fm-status-plantao option[value="Enviadas RH"] { color: var(--status-info-text); background-color: var(--status-info-bg); }
 :is(#diPlantaoConteudo, #diMobilidadeConteudo) .fm-status-plantao option[value="Pago"] { color: var(--status-ok-text); background-color: var(--status-ok-bg); }
 :is(#diPlantaoConteudo, #diMobilidadeConteudo) .fm-status-plantao:disabled { cursor: wait; }
+
+/* Mobilidade: um único bloco de lançamento e campos compactos. */
+#diMobilidadeConteudo .mb-linha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: .5rem .75rem;
+}
+#diMobilidadeConteudo .mb-linha > * { min-width: 0; max-width: 100%; }
+#diMobilidadeConteudo .mb-linha .form-label { margin-bottom: .25rem; }
+#diMobilidadeConteudo :is(h4, h6, legend, summary, .form-label, .btn, .table > thead > tr > th) { text-transform: none; }
+#diMobilidadeConteudo #mb_tarifa_form { flex: 1 1 18rem; margin: 0; }
+#diMobilidadeConteudo #mb_mes { width: 11rem; max-width: 100%; }
+#diMobilidadeConteudo .mb-campo-valor { flex: 0 1 9rem; }
+#diMobilidadeConteudo .mb-campo-motorista { flex: 1 1 16rem; }
+#diMobilidadeConteudo .mb-campo-modo { flex: 0 1 13rem; }
+#diMobilidadeConteudo .mb-campo-data { flex: 0 1 10rem; }
+#diMobilidadeConteudo [hidden] { display: none !important; }
+
+
 .fm-status-rapido.fm-status-cor-ok { color: var(--status-ok-text) !important; border-color: var(--status-ok-border) !important; background-color: var(--status-ok-bg) !important; }
 .fm-status-rapido.fm-status-cor-alerta { color: var(--status-alert-text) !important; border-color: var(--status-alert-border) !important; background-color: var(--status-alert-bg) !important; }
 #diarias .fm-status-rapido[data-status="Pendente"],
