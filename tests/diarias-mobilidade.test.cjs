@@ -251,7 +251,7 @@ test('cards e ações da lista acompanham a confirmação do banco, sem alterar 
   assert.equal(gravacoes, 3);
 });
 
-function montarMobilidade(dados) {
+function montarMobilidade(dados, ambiente = {}) {
   const script = fs.readFileSync(path.join(__dirname, '..', 'diarias-mobilidade.js'), 'utf8');
   const elementos = new Map();
   const dias = diasDoMes(mes).map(value => ({value, checked:false}));
@@ -272,7 +272,8 @@ function montarMobilidade(dados) {
     document:{getElementById: id => id === 'diMobilidadeConteudo' ? painel : elementos.get(id) || null},
     usuarioLogado:{tipo:'admin'}, db, fmModuloCarregado:() => true,
     Date:class extends Date { constructor(...args) { super(...(args.length ? args : ['2028-02-20T12:00:00Z'])); } },
-    dbCloud:{collection() { tentativasDeGravar++; throw new Error('Operação deve ser somente local'); }}
+    dbCloud:{collection() { tentativasDeGravar++; throw new Error('Operação deve ser somente local'); }},
+    ...ambiente
   };
   vm.runInNewContext(script, contexto);
   contexto.FMMobilidade.abrir();
@@ -280,6 +281,58 @@ function montarMobilidade(dados) {
   const disparar = (id, evento, e) => el(id).eventos.get(evento)?.(e);
   return {el, dias, painel, disparar, db, tentativas:() => tentativasDeGravar, render:contexto.FMMobilidade.render};
 }
+
+test('salvar e editar mostram o status do banco no formulário e no aviso geral', async () => {
+  let dados = [], recusar = false;
+  let confirmar;
+  const esperaBanco = new Promise(resolve => { confirmar = resolve; });
+  const avisos = [];
+  const {el, disparar, db} = montarMobilidade(dados, {
+    fmNovoRegistroId:() => 'l1',
+    statusNuvem:(texto, cor) => avisos.push({texto, cor}),
+    console:{error() {}},
+    dbCloud:{collection:() => ({doc:() => ({})}), async runTransaction(fn) {
+      let proposta;
+      const resultado = await fn({get:async () => ({exists:true, data:() => ({dados})}), set:(_, payload) => { proposta = payload.dados; }});
+      await esperaBanco;
+      if (recusar) throw Object.assign(new Error('Acesso negado'), {code:'permission-denied'});
+      if (proposta) dados = proposta;
+      return resultado;
+    }}
+  });
+  const enviar = () => disparar('form', 'submit', {preventDefault() {}});
+  const conferirAviso = (texto, cor) => {
+    assert.match(el('aviso_form').textContent, texto);
+    assert.deepEqual(avisos.at(-1), {texto:el('aviso_form').textContent, cor});
+  };
+  el('motorista').value = 'm1';
+  el('data').value = mes + '-01';
+  const pendente = enviar();
+  conferirAviso(/Salvando no banco de dados/, '#0d6efd');
+  assert.equal(db.mobilidade.length, 0);
+  confirmar();
+  await pendente;
+  conferirAviso(/Lançamento salvo e confirmado no banco de dados/, '#198754');
+  assert.equal(db.mobilidade[0].dias[0], mes + '-01');
+
+  el('data').value = mes + '-01';
+  await enviar();
+  conferirAviso(/Lançamento não salvo.*Já existe lançamento/, '#dc3545');
+  assert.equal(db.mobilidade.length, 1);
+
+  disparar('lista', 'click', {target:{closest:() => ({dataset:{mbAcao:'editar', id:'l1'}})}});
+  el('data').value = mes + '-02';
+  recusar = true;
+  await enviar();
+  conferirAviso(/Banco Não Autorizou/, '#dc3545');
+  assert.equal(el('titulo').textContent, 'Editar Lançamento');
+  assert.equal(el('data').value, mes + '-02');
+  assert.equal(db.mobilidade[0].dias[0], mes + '-01');
+  recusar = false;
+  await enviar();
+  conferirAviso(/Edição salva e confirmada no banco de dados/, '#198754');
+  assert.equal(db.mobilidade[0].dias[0], mes + '-02');
+});
 
 test('Cancelar limpa um lançamento novo ou uma edição sem gravar nem mexer na competência ou na tarifa', () => {
   const dados = salvar(valor([]).dados).dados;

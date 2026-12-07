@@ -107,9 +107,10 @@
   const cadastro = () => (db.motoristas || []).filter(m => String(m.motNome || '').trim()).slice().sort((a, b) => nomeBR.compare(a.motNome, b.motNome));
   const statusCor = {'Pendente':'critico','Enviadas RH':'info','Pago':'ok','Cancelado':'neutro'};
   let mes = '', edicao = null, baseValor = 0, ocupado = false, erroLeitura = false, versaoSessao = 0, confirmacao = null;
-  const aviso = (texto, naLista = false) => {
-    el('mb_aviso').textContent = naLista ? '' : texto;
+  const aviso = (texto, naLista = false, noFormulario = false) => {
+    el('mb_aviso').textContent = naLista || noFormulario ? '' : texto;
     el('mb_aviso_lista').textContent = naLista ? texto : '';
+    el('mb_aviso_form').textContent = noFormulario ? texto : '';
   };
   const desativado = v => v ? ' disabled' : '';
   const idsFiltros = ['mb_filtro_motorista', 'mb_filtro_status', 'mb_filtro_inicio', 'mb_filtro_fim'];
@@ -158,6 +159,7 @@
                 <button type="button" id="mb_descartar" class="btn btn-outline-secondary">Cancelar</button>
               </div>
             </div>
+            <div id="mb_aviso_form" class="small fw-semibold text-end" role="status" aria-live="polite"></div>
           </fieldset>
         </form>
       </div>
@@ -356,8 +358,12 @@
     const atual = versaoSessao;
     const listaAntes = db.mobilidade;
     const operacao = {...op, mes, agora:new Date().toISOString()};
-    const informar = texto => aviso(texto, naLista);
-    ocupado = true; render(); informar('Salvando No Banco…');
+    const noFormulario = op.acao === 'salvar';
+    const informar = (texto, cor) => {
+      aviso(texto, naLista, noFormulario);
+      if (noFormulario && typeof statusNuvem === 'function') statusNuvem(texto, cor);
+    };
+    ocupado = true; render(); informar('Salvando no banco de dados…', '#0d6efd');
     try {
       const ref = dbCloud.collection('frota').doc('mobilidade');
       const resultado = await dbCloud.runTransaction(async tx => {
@@ -371,16 +377,19 @@
         return r;
       });
       if (atual !== versaoSessao || !habilitado()) return;
-      if (resultado.mensagem) { informar(resultado.mensagem); return; }
+      if (resultado.mensagem) {
+        informar(noFormulario ? 'Lançamento não salvo. ' + resultado.mensagem : resultado.mensagem, '#dc3545');
+        return;
+      }
       // Mostra o resultado confirmado mesmo se o listener ainda não o recebeu.
       // Se ele já atualizou o módulo, não sobrescreve a leitura mais recente.
       if (db.mobilidade === listaAntes) db.mobilidade = resultado.dados;
       depois?.();
-      informar(sucesso);
+      informar(sucesso, '#198754');
     } catch (err) {
       if (atual !== versaoSessao) return;
       console.error('Mobilidade:', err);
-      informar(err.code === 'permission-denied' ? 'O Banco Não Autorizou Esta Alteração. Confira Seu Acesso Com O Administrador.' : 'Não Foi Possível Confirmar A Alteração No Banco. Confira Sua Conexão E Tente Novamente.');
+      informar(err.code === 'permission-denied' ? 'O Banco Não Autorizou Esta Alteração. Confira Seu Acesso Com O Administrador.' : 'Não Foi Possível Confirmar A Alteração No Banco. Confira Sua Conexão E Tente Novamente.', '#dc3545');
     } finally {
       if (atual === versaoSessao) { ocupado = false; render(); }
     }
@@ -402,11 +411,12 @@
     if (!habilitado() || !pronto() || ocupado) return;
     const selecionado = el('mb_motorista').value;
     const motorista = cadastro().find(m => chaveMotorista(m) === selecionado);
-    if (!motorista && (!edicao || edicao.motoristaId !== selecionado)) { aviso('Selecione um motorista cadastrado.'); return; }
+    if (!motorista && (!edicao || edicao.motoristaId !== selecionado)) { aviso('Selecione um motorista cadastrado.', false, true); return; }
     const dias = diasSelecionados();
-    if (!dias.length) { aviso('Informe ao menos um dia trabalhado.'); return; }
+    if (!dias.length) { aviso('Informe ao menos um dia trabalhado.', false, true); return; }
     const lancamentoDiario = !edicao && modoDia();
-    gravar({acao:'salvar', id:edicao?._rid, versao:edicao?._alteradoEm, novoId:edicao ? '' : fmNovoRegistroId(), motoristaId:selecionado, motorista:motorista?.motNome || edicao?.motorista, dias}, 'Lançamento salvo.', () => {
+    const sucesso = edicao ? 'Edição salva e confirmada no banco de dados.' : 'Lançamento salvo e confirmado no banco de dados.';
+    return gravar({acao:'salvar', id:edicao?._rid, versao:edicao?._alteradoEm, novoId:edicao ? '' : fmNovoRegistroId(), motoristaId:selecionado, motorista:motorista?.motNome || edicao?.motorista, dias}, sucesso, () => {
       limparEdicao();
       if (lancamentoDiario) {
         el('mb_motorista').value = selecionado;
