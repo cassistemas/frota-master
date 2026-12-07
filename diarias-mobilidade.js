@@ -29,7 +29,7 @@
       (!status || r.status === status) && (!(inicio || fim) ||
       r.dias.some(dia => (!inicio || dia >= inicio) && (!fim || dia <= fim))));
   }
-  const tarifaBloqueada = registros => registros.some(r => r.status === 'Pago' || r.status === 'Enviadas RH');
+  const tarifaBloqueada = (registros, valorAtual) => registros.some(r => r.status === 'Pago' || (valorAtual > 0 && r.status === 'Enviadas RH'));
   function diasDoMes(mes) {
     if (!mesValido(mes)) return [];
     const fim = new Date(mes + '-01T12:00:00Z');
@@ -38,10 +38,11 @@
   }
   function totais(lista, mes) {
     const rate = tarifa(lista, mes)?.valorCentavos || 0;
-    const t = {'Pendente':0, 'Enviadas RH':0, 'Pago':0, dias:0, total:0, aPagar:0};
+    const t = {'Pendente':0, 'Enviadas RH':0, 'Pago':0, dias:0, total:0, aPagar:0, diasPorStatus:{'Pendente':0, 'Enviadas RH':0, 'Pago':0}};
     for (const r of lancamentos(lista, mes).filter(ativa)) {
       const valor = r.dias.length * rate;
       t.dias += r.dias.length;
+      t.diasPorStatus[r.status] += r.dias.length;
       t[r.status] += valor;
       t.total += valor;
       if (r.status !== 'Pago') t.aPagar += valor;
@@ -58,7 +59,7 @@
     if (op.acao === 'tarifa' || removerTarifa) {
       if (!removerTarifa && (!Number.isSafeInteger(op.valor) || op.valor <= 0 || op.valor > 99999999)) return falha('Informe um valor diário entre R$ 0,01 e R$ 999.999,99.');
       if ((rate?.valorCentavos || 0) !== op.baseValor) return falha('O valor do mês foi atualizado. Confira o valor atual antes de tentar novamente.');
-      if (tarifaBloqueada(regs)) return falha('O valor diário não pode ser alterado ou removido se houver lançamentos pagos ou enviados ao RH neste mês.');
+      if (tarifaBloqueada(regs, rate?.valorCentavos)) return falha('O valor diário não pode ser alterado ou removido se houver lançamentos pagos ou enviados ao RH neste mês.');
       if (removerTarifa) return {dados:rate ? lista.filter(x => x !== rate) : lista};
       if (rate?.valorCentavos === op.valor) return {dados:lista};
       return atualizar({_rid:'mobilidade-tarifa-' + op.mes, tipo:'tarifa', competencia:op.mes, valorCentavos:op.valor, _alteradoEm:op.agora}, lista.indexOf(rate));
@@ -76,7 +77,7 @@
     }
     if (op.acao === 'status') {
       if (!r || !situacoes.includes(op.status)) return falha('Selecione um status válido.');
-      if (!rate && op.status !== 'Pendente') return falha('Defina o valor diário antes de enviar ao RH ou marcar como pago.');
+      if (!(rate?.valorCentavos > 0) && op.status === 'Pago') return falha('Defina o valor diário antes de marcar como pago.');
       return atualizar({...r, status:op.status, _alteradoEm:op.agora}, lista.indexOf(r));
     }
     if (op.acao !== 'salvar') return falha('Ação inválida.');
@@ -105,8 +106,11 @@
   const hojeLocal = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
   const cadastro = () => (db.motoristas || []).filter(m => String(m.motNome || '').trim()).slice().sort((a, b) => nomeBR.compare(a.motNome, b.motNome));
   const statusCor = {'Pendente':'critico','Enviadas RH':'info','Pago':'ok','Cancelado':'neutro'};
-  let mes = '', edicao = null, baseValor = 0, ocupado = false, erroLeitura = false, versaoSessao = 0;
-  const aviso = texto => { el('mb_aviso').textContent = texto; };
+  let mes = '', edicao = null, baseValor = 0, ocupado = false, erroLeitura = false, versaoSessao = 0, confirmacao = null;
+  const aviso = (texto, naLista = false) => {
+    el('mb_aviso').textContent = naLista ? '' : texto;
+    el('mb_aviso_lista').textContent = naLista ? texto : '';
+  };
   const desativado = v => v ? ' disabled' : '';
   const idsFiltros = ['mb_filtro_motorista', 'mb_filtro_status', 'mb_filtro_inicio', 'mb_filtro_fim'];
   const limparFiltros = () => idsFiltros.forEach(id => { el(id).value = ''; });
@@ -150,6 +154,15 @@
           <div class="mb-campo-data"><label class="form-label" for="mb_filtro_fim">Data Final</label><input id="mb_filtro_fim" type="date" class="form-control" data-enter-ignore></div>
           <button type="button" id="mb_filtros_limpar" class="btn btn-outline-secondary">Limpar Filtros</button>
         </div><div id="mb_filtro_info" class="small text-muted mt-2" role="status"></div></fieldset>
+        <div id="mb_aviso_lista" class="small mb-2" role="status" aria-live="polite"></div>
+        <dialog id="mb_confirmacao" aria-labelledby="mb_confirmacao_titulo" aria-describedby="mb_confirmacao_texto">
+          <h4 id="mb_confirmacao_titulo"></h4>
+          <p id="mb_confirmacao_texto"></p>
+          <div class="d-flex flex-wrap justify-content-end gap-2">
+            <button id="mb_confirmacao_voltar" type="button" class="btn btn-outline-secondary" autofocus>Voltar</button>
+            <button id="mb_confirmacao_ok" type="button" class="btn btn-danger"></button>
+          </div>
+        </dialog>
         <div class="table-responsive"><table class="table align-middle" data-sem-relatorio>
           <thead><tr><th>Motorista</th><th>Dias Trabalhados</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead><tbody id="mb_lista"></tbody>
         </table></div></div>`;
@@ -169,6 +182,28 @@
     el('mb_filtros_limpar').addEventListener('click', () => { limparFiltros(); renderLista(registrosDoMes()); });
     el('mb_lista').addEventListener('change', alterarStatus);
     el('mb_lista').addEventListener('click', executarAcao);
+    const dialogo = el('mb_confirmacao');
+    el('mb_confirmacao_voltar').addEventListener('click', fecharConfirmacao);
+    dialogo.addEventListener('cancel', e => { e.preventDefault(); fecharConfirmacao(); });
+    el('mb_confirmacao_ok').addEventListener('click', () => {
+      const executar = confirmacao;
+      fecharConfirmacao();
+      return executar?.();
+    });
+  }
+  function fecharConfirmacao() {
+    confirmacao = null;
+    const dialogo = el('mb_confirmacao');
+    if (dialogo?.open) dialogo.close();
+  }
+  function pedirConfirmacao(titulo, texto, botao, executar) {
+    const dialogo = el('mb_confirmacao');
+    if (dialogo.open) return;
+    el('mb_confirmacao_titulo').textContent = titulo;
+    el('mb_confirmacao_texto').textContent = texto;
+    el('mb_confirmacao_ok').textContent = botao;
+    confirmacao = executar;
+    dialogo.showModal();
   }
 
   function montarDias() {
@@ -214,6 +249,7 @@
     const novo = el('mb_mes').value;
     if (!mesValido(novo)) { el('mb_mes').value = mes; return; }
     if (novo === mes) return;
+    fecharConfirmacao();
     mes = novo;
     el('mb_valor').value = '';
     limparFiltros();
@@ -229,14 +265,14 @@
       el('mb_valor').value = '';
     }
     const registros = registrosDoMes();
-    const travado = tarifaBloqueada(registros);
+    const travado = tarifaBloqueada(registros, rate);
     const podeGravar = pronto() && !ocupado;
     el('mb_mes').disabled = ocupado;
     el('mb_campos').disabled = !podeGravar;
     el('mb_valor').disabled = el('mb_tarifa_salvar').disabled = el('mb_tarifa_remover').disabled = !podeGravar || travado;
     el('mb_tarifa_remover').hidden = !rate;
     el('mb_valor_atual').textContent = !pronto() ? '' : rate ? 'Valor Diário Salvo: ' + dinheiro(rate) : 'Sem Valor Definido.';
-    el('mb_valor_ajuda').textContent = erroLeitura ? 'Não foi possível carregar a Mobilidade no banco. Confira o acesso ou recarregue a página.' : !pronto() ? 'Aguardando carregamento do banco e do cadastro de motoristas…' : travado ? 'O valor do mês fica bloqueado quando há lançamentos enviados ao RH ou pagos.' : (rate ? 'O valor se aplica a todos os motoristas do mês.' : 'O preenchimento é opcional para lançar dias.') + ' Digite também os centavos: 2500 = R$ 25,00.';
+    el('mb_valor_ajuda').textContent = erroLeitura ? 'Não foi possível carregar a Mobilidade no banco. Confira o acesso ou recarregue a página.' : !pronto() ? 'Aguardando carregamento do banco e do cadastro de motoristas…' : travado ? 'O valor do mês fica bloqueado quando há lançamentos enviados ao RH ou pagos.' : (rate ? 'O Valor Se Aplica A Todos Os Motoristas Do Mês.' : 'Você Pode Lançar Dias E Alterar O Status Para Enviadas RH Sem Valor Diário. Para Marcar Como Pago, Salve Um Valor.') + ' Digite Também Os Centavos: 2500 = R$ 25,00.';
     el('mb_titulo').textContent = edicao ? 'Editar Lançamento' : 'Novo Lançamento';
     el('mb_descartar').hidden = !edicao;
     const sel = el('mb_motorista'), escolhido = sel.value || edicao?.motoristaId || '';
@@ -248,8 +284,11 @@
     sel.value = escolhido;
     renderPrevia();
     const t = totais(lista(), mes);
-    const totalEmReais = c => rate ? dinheiro(c) : 'Sem Valor Definido';
-    el('mb_totais').innerHTML = [['Dias Trabalhados',t.dias], ['Pendente',totalEmReais(t.Pendente)], ['Enviadas RH',totalEmReais(t['Enviadas RH'])], ['Pago',totalEmReais(t.Pago)], ['Total A Pagar',totalEmReais(t.aPagar)], ['Total Do Mês',totalEmReais(t.total)]].map(([nome, valor]) => `<div class="col-6 col-lg-4 col-xl-2"><div class="stat-card h-100"><h6>${nome}</h6><h4>${esc(valor)}</h4></div></div>`).join('');
+    const diasTexto = n => `${n} ${n === 1 ? 'Dia' : 'Dias'}`;
+    const totalDoCard = (c, dias) => rate || !dias ? dinheiro(c) : `${diasTexto(dias)} · Valor A Definir`;
+    const cards = [['Dias Trabalhados', t.dias], ...situacoes.map(s => [s, totalDoCard(t[s], t.diasPorStatus[s])]),
+      ['Total A Pagar', totalDoCard(t.aPagar, t.dias - t.diasPorStatus.Pago)], ['Total Do Mês', totalDoCard(t.total, t.dias)]];
+    el('mb_totais').innerHTML = pronto() ? cards.map(([nome, valor]) => `<div class="col-6 col-lg-4 col-xl-2"><div class="stat-card h-100"><h6>${nome}</h6><h4>${esc(valor)}</h4></div></div>`).join('') : '';
     const porMotorista = new Map();
     for (const r of registros.filter(ativa)) {
       const resumo = porMotorista.get(r.motoristaId) || {nome:motoristas.get(r.motoristaId) || r.motorista, dias:0};
@@ -257,7 +296,7 @@
       porMotorista.set(r.motoristaId, resumo);
     }
     el('mb_resumo_motoristas').hidden = !porMotorista.size;
-    el('mb_resumo_lista').innerHTML = [...porMotorista.values()].map(({nome, dias}) => `<li>${esc(nome)}: ${dias} ${dias === 1 ? 'Dia' : 'Dias'} · ${totalEmReais(dias * rate)}</li>`).join('');
+    el('mb_resumo_lista').innerHTML = [...porMotorista.values()].map(({nome, dias}) => `<li>${esc(nome)}: ${diasTexto(dias)} · ${rate ? dinheiro(dias * rate) : 'Valor A Definir'}</li>`).join('');
     const filtro = el('mb_filtro_motorista'), filtroAtual = filtro.value;
     const nomesFiltro = new Map(registros.map(r => [r.motoristaId, motoristas.get(r.motoristaId) || r.motorista]));
     filtro.innerHTML = '<option value="">Todos</option>' + [...nomesFiltro].sort((a, b) => nomeBR.compare(a[1], b[1])).map(([id, nome]) => `<option value="${esc(id)}">${esc(nome)}</option>`).join('');
@@ -277,18 +316,20 @@
       const id = esc(r._rid), ativo = ativa(r);
       const valor = ativo ? (rate ? dinheiro(r.dias.length * rate) : 'Sem Valor Definido') : r.valorCanceladoCentavos == null ? 'Sem Valor Definido' : dinheiro(r.valorCanceladoCentavos);
       const data = r.dias.map(dataBR).join(', ');
-      const status = ativo ? `<select class="form-select form-select-sm fm-status-rapido fm-status-plantao fm-status-cor-${statusCor[r.status]}" data-mb-status="${id}" aria-label="Status de ${esc(r.motorista)} em ${esc(data)}" data-enter-ignore${desligado}>${situacoes.map(s => `<option value="${esc(s)}"${s === r.status ? ' selected' : ''}${desativado(!rate && s !== 'Pendente')}>${s}</option>`).join('')}</select>` : '<span class="badge text-bg-secondary">Cancelado</span>';
+      const status = ativo ? `<select class="form-select form-select-sm fm-status-rapido fm-status-plantao fm-status-cor-${statusCor[r.status]}" data-mb-status="${id}" aria-label="Status de ${esc(r.motorista)} em ${esc(data)}" data-enter-ignore${desligado}>${situacoes.map(s => `<option value="${esc(s)}"${s === r.status ? ' selected' : ''}${desativado(!rate && s === 'Pago' && s !== r.status)}>${s}</option>`).join('')}</select>` : '<span class="badge text-bg-secondary">Cancelado</span>';
       const acoesAtivo = ativo ? `<button type="button" class="btn btn-sm btn-outline-primary" data-mb-acao="editar" data-id="${id}"${desligado}>Editar</button><button type="button" class="btn btn-sm btn-outline-danger" data-mb-acao="cancelar" data-id="${id}"${desligado}>Cancelar Lançamento</button>` : '';
       const acoes = r.status !== 'Pago' ? `<div class="d-flex flex-wrap gap-2">${acoesAtivo}<button type="button" class="btn btn-sm btn-outline-danger" data-mb-acao="excluir" data-id="${id}"${desligado}>Excluir</button></div>` : '—';
       return `<tr><td>${esc(r.motorista)}</td><td><strong>${r.dias.length} ${r.dias.length === 1 ? 'Dia' : 'Dias'}</strong><div class="small text-muted">${esc(data)}</div></td><td class="text-nowrap">${valor}</td><td>${status}</td><td>${acoes}</td></tr>`;
     }).join('') || `<tr><td colspan="5">${!pronto() ? 'Dados Ainda Não Confirmados Pelo Banco.' : comFiltro || dataForaDoMes ? 'Nenhum Lançamento Para Os Filtros Selecionados.' : 'Nenhum Lançamento Nesta Competência.'}</td></tr>`;
   }
   function registro(id) { return lancamentos(lista(), mes).find(r => r._rid === id); }
-  async function gravar(op, sucesso, depois) {
+  async function gravar(op, sucesso, depois, naLista = false) {
     if (!habilitado() || !pronto() || ocupado) { render(); return; }
     const atual = versaoSessao;
+    const listaAntes = db.mobilidade;
     const operacao = {...op, mes, agora:new Date().toISOString()};
-    ocupado = true; render(); aviso('Salvando no banco…');
+    const informar = texto => aviso(texto, naLista);
+    ocupado = true; render(); informar('Salvando No Banco…');
     try {
       const ref = dbCloud.collection('frota').doc('mobilidade');
       const resultado = await dbCloud.runTransaction(async tx => {
@@ -301,14 +342,17 @@
         if (r.dados && r.dados !== anterior) tx.set(ref, {dados:r.dados, atualizadoEm:operacao.agora}, {merge:true});
         return r;
       });
-      if (atual !== versaoSessao) return;
-      if (resultado.mensagem) { aviso(resultado.mensagem); return; }
+      if (atual !== versaoSessao || !habilitado()) return;
+      if (resultado.mensagem) { informar(resultado.mensagem); return; }
+      // Mostra o resultado confirmado mesmo se o listener ainda não o recebeu.
+      // Se ele já atualizou o módulo, não sobrescreve a leitura mais recente.
+      if (db.mobilidade === listaAntes) db.mobilidade = resultado.dados;
       depois?.();
-      aviso(sucesso);
+      informar(sucesso);
     } catch (err) {
       if (atual !== versaoSessao) return;
       console.error('Mobilidade:', err);
-      aviso(err.code === 'permission-denied' ? 'O banco não autorizou esta alteração. Confira seu acesso com o administrador.' : 'Não foi possível confirmar a alteração no banco. Confira sua conexão e tente novamente.');
+      informar(err.code === 'permission-denied' ? 'O Banco Não Autorizou Esta Alteração. Confira Seu Acesso Com O Administrador.' : 'Não Foi Possível Confirmar A Alteração No Banco. Confira Sua Conexão E Tente Novamente.');
     } finally {
       if (atual === versaoSessao) { ocupado = false; render(); }
     }
@@ -321,8 +365,9 @@
   }
   function removerTarifa() {
     if (!baseValor || ocupado || !pronto() || !habilitado()) return;
-    if (!root.confirm('Remover o valor diário desta competência? Os dias lançados serão mantidos.')) return;
-    gravar({acao:'remover-tarifa', baseValor}, 'Valor diário removido. Os dias lançados foram mantidos.', () => { el('mb_valor').value = ''; });
+    const valorAnterior = baseValor;
+    pedirConfirmacao('Remover Valor Diário', 'Os Dias Lançados Nesta Competência Serão Mantidos.', 'Remover Valor Diário', () =>
+      gravar({acao:'remover-tarifa', baseValor:valorAnterior}, 'Valor Diário Removido. Os Dias Lançados Foram Mantidos.', () => { el('mb_valor').value = ''; }));
   }
   function salvarLancamento(e) {
     e.preventDefault();
@@ -345,7 +390,7 @@
   function alterarStatus(e) {
     const s = e.target, r = registro(s.dataset.mbStatus);
     if (!r || !ativa(r) || r.status === s.value) return;
-    gravar({acao:'status', id:r._rid, versao:r._alteradoEm, status:s.value}, 'Status atualizado.');
+    return gravar({acao:'status', id:r._rid, versao:r._alteradoEm, status:s.value}, 'Status Atualizado.', null, true);
   }
   function executarAcao(e) {
     const b = e.target.closest('[data-mb-acao]');
@@ -363,11 +408,11 @@
       atualizarModo(); render(); aviso('');
       el('mb_motorista').focus();
     } else if (acao === 'excluir') {
-      if (root.confirm(`Excluir definitivamente o lançamento de ${identificacao}? Ele será retirado da lista e dos totais. Esta ação não pode ser desfeita.`)) {
-        gravar({acao:'excluir', id:r._rid, versao:r._alteradoEm}, 'Lançamento excluído.', aoSalvar);
-      }
-    } else if (acao === 'cancelar' && root.confirm(`Cancelar o lançamento de ${identificacao}? Ele ficará no histórico e sairá dos totais.`)) {
-      gravar({acao:'cancelar', id:r._rid, versao:r._alteradoEm}, 'Lançamento cancelado e mantido no histórico.', aoSalvar);
+      pedirConfirmacao('Excluir Lançamento', `${identificacao}: O Lançamento Será Retirado Da Lista E Dos Totais. Esta Ação Não Pode Ser Desfeita.`, 'Excluir Lançamento', () =>
+        gravar({acao, id:r._rid, versao:r._alteradoEm}, 'Lançamento Excluído.', aoSalvar, true));
+    } else if (acao === 'cancelar') {
+      pedirConfirmacao('Cancelar Lançamento', `${identificacao}: O Lançamento Ficará No Histórico E Sairá Dos Totais.`, 'Cancelar Lançamento', () =>
+        gravar({acao, id:r._rid, versao:r._alteradoEm}, 'Lançamento Cancelado E Mantido No Histórico.', aoSalvar, true));
     }
   }
   api.abrir = function () {
@@ -383,6 +428,7 @@
   api.render = render;
   api.erroLeitura = function (erro) { erroLeitura = erro; render(); };
   api.limparSessao = function () {
+    fecharConfirmacao();
     versaoSessao++; mes = ''; edicao = null; baseValor = -1; ocupado = erroLeitura = false;
     if (painel()) painel().replaceChildren();
   };

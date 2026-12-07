@@ -28,8 +28,14 @@ test('lança dia a dia sem tarifa e calcula os valores quando a tarifa é defini
   const primeiro = salvar([], {dias:[mes + '-01', mes + '-01']}).dados;
   assert.deepEqual(primeiro[0].dias, [mes + '-01']);
   assert.equal(primeiro[0].status, 'Pendente');
-  assert.match(mudar(primeiro, {acao:'status', status:'Enviadas RH'}).mensagem, /valor diário/);
-  assert.match(mudar(primeiro, {acao:'status', status:'Pago'}).mensagem, /valor diário/);
+  const rh = mudar(primeiro, {acao:'status', status:'Enviadas RH'}).dados;
+  assert.equal(rh[0].status, 'Enviadas RH');
+  assert.equal(totais(rh, mes).diasPorStatus['Enviadas RH'], 1);
+  assert.match(mudar(rh, {acao:'status', status:'Pago'}).mensagem, /valor diário/);
+  const comValor = valor(rh).dados;
+  assert.equal(totais(comValor, mes)['Enviadas RH'], 2501);
+  assert.equal(mudar(comValor, {acao:'status', status:'Pago'}).dados[0].status, 'Pago');
+  assert.match(valor(comValor, mes, 3000, 2501).mensagem, /enviados ao RH/);
   assert.equal(mudar(primeiro, {acao:'cancelar'}).dados[0].valorCanceladoCentavos, null);
   const segundo = salvar(primeiro, {novoId:'l2', dias:[mes + '-29']}).dados;
   assert.equal(segundo.length, 2);
@@ -118,7 +124,8 @@ test('remove só a tarifa da competência e preserva dias, histórico e outros m
   assert.deepEqual(removida, dados.slice(1));
   assert.equal(totais(removida, mes).dias, 2);
   assert.equal(totais(removida, mes).total, 0);
-  assert.match(mudar(removida, {acao:'status', status:'Enviadas RH'}).mensagem, /valor diário/);
+  assert.equal(mudar(removida, {acao:'status', status:'Enviadas RH'}).dados.find(r => r._rid === 'l1').status, 'Enviadas RH');
+  assert.match(mudar(removida, {acao:'status', status:'Pago'}).mensagem, /valor diário/);
 });
 
 test('combina motorista, status e intervalo inclusivo sem fatiar o lançamento ou mudar totais', () => {
@@ -179,6 +186,69 @@ test('monta competência e lançamento num bloco e exibe tarifa salva sem preenc
   assert.equal(elementos.get('mb_valor').value, '');
   assert.match(elementos.get('mb_valor_atual').textContent, /Sem Valor Definido/);
   assert.equal(elementos.get('mb_tarifa_remover').hidden, true);
+});
+
+test('cards e ações da lista acompanham a confirmação do banco, sem alterar a lista em caso de falha', async () => {
+  const script = fs.readFileSync(path.join(__dirname, '..', 'diarias-mobilidade.js'), 'utf8');
+  const elementos = new Map();
+  const painel = {hidden:false};
+  Object.defineProperty(painel, 'innerHTML', {set(html) {
+    for (const [, id] of html.matchAll(/id="(mb_\w+)"/g)) {
+      const eventos = new Map();
+      elementos.set(id, {value:'', validity:{valid:true}, eventos, addEventListener: (nome, fn) => eventos.set(nome, fn), querySelectorAll: () => [], showModal() { this.open = true; }, close() { this.open = false; }});
+    }
+  }});
+  elementos.set('diMobilidadeConteudo', painel);
+  let dados = salvar([], {dias:[mes + '-01']}).dados;
+  let recusar = false, gravacoes = 0;
+  const contexto = {
+    document:{getElementById: id => elementos.get(id) || null},
+    usuarioLogado:{tipo:'admin'}, db:{mobilidade:dados, motoristas:[]}, fmModuloCarregado:() => true,
+    console:{error() {}},
+    Date:class extends Date { constructor(...args) { super(...(args.length ? args : ['2028-02-20T12:00:00Z'])); } },
+    dbCloud:{collection: () => ({doc: () => ({})}), async runTransaction(fn) {
+      let proposta;
+      const resultado = await fn({get: async () => ({exists:true, data: () => ({dados})}), set: (_, payload) => { proposta = payload.dados; }});
+      if (recusar) throw Object.assign(new Error('Acesso negado'), {code:'permission-denied'});
+      if (proposta) { dados = proposta; gravacoes++; }
+      return resultado;
+    }}
+  };
+  vm.runInNewContext(script, contexto);
+  contexto.FMMobilidade.abrir();
+  const el = id => elementos.get('mb_' + id);
+  const disparar = (id, nome, e) => el(id).eventos.get(nome)(e);
+  const acao = nome => disparar('lista', 'click', {target:{closest: () => ({dataset:{mbAcao:nome, id:'l1'}})}});
+  const confirmar = () => disparar('confirmacao_ok', 'click');
+  const card = (nome, valor) => assert.match(el('totais').innerHTML, new RegExp(`<h6>${nome}</h6><h4>${valor}</h4>`));
+  card('Pendente', '1 Dia · Valor A Definir');
+  card('Enviadas RH', 'R\\$\\s0,00');
+  card('Pago', 'R\\$\\s0,00');
+  assert.match(el('lista').innerHTML, /<option value="Enviadas RH">/);
+  assert.match(el('lista').innerHTML, /<option value="Pago" disabled>/);
+  await disparar('lista', 'change', {target:{dataset:{mbStatus:'l1'}, value:'Enviadas RH'}});
+  card('Pendente', 'R\\$\\s0,00');
+  card('Enviadas RH', '1 Dia · Valor A Definir');
+  assert.equal(el('val' + 'or').disabled, false);
+  acao('cancelar');
+  assert.equal(el('confirmacao').open, true);
+  assert.equal(gravacoes, 1);
+  disparar('confirmacao_voltar', 'click');
+  assert.equal(el('confirmacao').open, false);
+  recusar = true;
+  acao('cancelar');
+  await confirmar();
+  assert.match(el('aviso_lista').textContent, /Não Autorizou/);
+  card('Enviadas RH', '1 Dia · Valor A Definir');
+  recusar = false;
+  acao('cancelar');
+  await confirmar();
+  assert.match(el('lista').innerHTML, /Cancelado/);
+  card('Total A Pagar', 'R\\$\\s0,00');
+  acao('excluir');
+  await confirmar();
+  assert.match(el('lista').innerHTML, /Nenhum Lançamento Nesta Competência/);
+  assert.equal(gravacoes, 3);
 });
 
 test('Mobilidade é carregada como aba de Diárias e mantém persistência separada', () => {
