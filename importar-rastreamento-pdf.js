@@ -165,7 +165,10 @@
     if (detalhes) detalhes.innerHTML = conferencia && conferencia.pendencias.length ? '<details open><summary>' + conferencia.pendencias.length +
       ' linha(s) pendente(s) — lançamentos bloqueados</summary><p>Não distribua a diferença entre veículos. Confira estas linhas no PDF original e importe novamente.</p><ul>' +
       conferencia.pendencias.map(function (p) { return '<li><strong>Linha extraída ' + p.linha + ': ' + esc(p.motivo) + '</strong><div style="white-space:pre-wrap;overflow-wrap:anywhere">' + esc(p.texto) + '</div></li>'; }).join('') + '</ul></details>' : '';
-    ['cusRastLancarSel','cusRastLancarTodos'].forEach(function (id) { var b = el(id); if (b) { b.disabled = !!bloqueio || salvando || !grupos.some(function (g) { return situacao(g).ok; }); b.title = bloqueio; } });
+    var aptos = grupos.filter(function (g) { return situacao(g).ok; });
+    var marcados = aptos.filter(function (g) { return g.selecionado; }).length;
+    var lancarSel = el('cusRastLancarSel');
+    if (lancarSel) { lancarSel.disabled = !!bloqueio || salvando || !marcados; lancarSel.title = bloqueio; }
     el('cusRastLinhas').innerHTML = grupos.map(function (g, i) {
       var s = situacao(g);
       return '<tr><td><input type="checkbox" data-rast-sel="' + i + '"' + (g.selecionado ? ' checked' : '') + (s.ok ? '' : ' disabled') + ' aria-label="Selecionar ' + esc(g.placa) + '"></td>' +
@@ -176,7 +179,8 @@
         '<button type="button" class="btn btn-sm btn-outline-secondary" data-rast-editar="' + i + '">Editar</button> ' +
         '<button type="button" class="btn btn-sm btn-outline-danger" data-rast-excluir="' + i + '">Excluir</button></td></tr>';
     }).join('') + '<tr class="fw-semibold"><td></td><td colspan="4">Total</td><td>' + reais(soma) + '</td><td colspan="2"></td></tr>';
-    var todos = el('cusRastTodos'); if (todos) { var aptos = grupos.filter(function (g) { return situacao(g).ok; }); todos.checked = aptos.length > 0 && aptos.every(function (g) { return g.selecionado; }); }
+    var todos = el('cusRastTodos');
+    if (todos) { todos.checked = marcados > 0 && marcados === aptos.length; todos.indeterminate = marcados > 0 && marcados < aptos.length; todos.disabled = salvando || !aptos.length; }
   }
   function registro(g) {
     return { id:'cus-rast-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9), data:g.data || (g.competencia + '-01'), competencia:g.competencia,
@@ -224,7 +228,6 @@
       '<div class="d-flex flex-wrap gap-3 mb-2 align-items-end"><div><label for="cusRastComp">Competência</label><input id="cusRastComp" type="month" class="form-control form-control-sm"></div>' +
       '<div><label for="cusRastData">Data do lançamento</label><input id="cusRastData" type="date" class="form-control form-control-sm"></div></div>' +
       '<div class="d-flex flex-wrap gap-2 mb-2"><button id="cusRastLancarSel" type="button" class="btn btn-primary btn-sm">Lançar selecionados</button>' +
-      '<button id="cusRastLancarTodos" type="button" class="btn btn-outline-primary btn-sm">Lançar todos</button>' +
       '<button id="cusRastExcluirSel" type="button" class="btn btn-outline-danger btn-sm">Excluir selecionados</button>' +
       '<button id="cusRastExcluirTodos" type="button" class="btn btn-outline-secondary btn-sm">Excluir todos</button></div>' +
       '<div class="cus-table-wrap"><table class="table cus-table" data-sem-relatorio="1"><thead><tr><th><input id="cusRastTodos" type="checkbox" aria-label="Selecionar todos"></th><th>Placa</th><th>Motorista</th><th>Competência</th><th>Itens</th><th>Total</th><th>Situação</th><th>Ação</th></tr></thead><tbody id="cusRastLinhas"></tbody></table></div></div>';
@@ -258,7 +261,6 @@
       else if (d.rastEditar != null) editar(grupos[Number(d.rastEditar)]);
       else if (d.rastExcluir != null) { if (confirm('Remover ' + grupos[Number(d.rastExcluir)].placa + ' da prévia?')) { grupos.splice(Number(d.rastExcluir), 1); desenhar(); } }
       else if (b.id === 'cusRastLancarSel') lancar(grupos.filter(function (g) { return g.selecionado; }));
-      else if (b.id === 'cusRastLancarTodos') lancar(grupos.slice());
       else if (b.id === 'cusRastExcluirSel') { var s = grupos.filter(function (g) { return g.selecionado; }); if (!s.length) { alert('Nenhum veículo selecionado.'); return; } if (confirm('Remover ' + s.length + ' veículo(s) da prévia?')) { grupos = grupos.filter(function (g) { return !g.selecionado; }); desenhar(); } }
       else if (b.id === 'cusRastExcluirTodos') { if (confirm('Limpar toda a prévia?')) { grupos = []; desenhar(); } }
     });

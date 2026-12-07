@@ -7,7 +7,7 @@
    placa, motorista vinculado ao cadastro do veículo, competência do PDF, quantidade de itens e total.
 3. O resumo compara a soma lida com o **TOTAIS** do PDF e avisa se houver diferença.
 4. Placas sem cadastro aparecem como "Veículo não cadastrado" e não podem ser lançadas. Competências já lançadas para a placa aparecem como "Já lançado".
-5. Ações na prévia: **Lançar**, **Editar** (valor, descrição e motorista) e **Excluir** por linha; **Lançar selecionados**, **Lançar todos**, **Excluir selecionados** e **Excluir todos**.
+5. Ações na prévia: **Lançar**, **Editar** (valor, descrição e motorista) e **Excluir** por linha. Em lote, use **Lançar selecionados**: se marcar **Selecionar todos** e depois desmarcar algum veículo, ele fica na prévia. Também estão disponíveis **Excluir selecionados** e **Excluir todos**.
 6. Cada lançamento entra como custo **Rastreamento / Telemetria** (fixo, realizado) no dia 1º da competência, e passa a compor o custo por veículo e da frota.
 7. Depois de lançados, edite ou exclua os custos pela própria lista de Lançamentos, como qualquer outro custo.
 

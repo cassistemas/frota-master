@@ -117,7 +117,7 @@
       var principal = grupo.find(function(x) { return x.colunaProduto === 'combustivel'; });
       var arla = grupo.find(function(x) { return x.colunaProduto === 'arla'; });
       var total = grupo.reduce(function(s,x) { return s + (x.totalCentavos || 0); },0);
-       var podeConfirmar = grupo.every(function(x) { return status(x) === 'Disponível'; });
+       var podeConfirmar = grupo.some(function(x) { return x.selecionado && status(x) === 'Disponível'; });
        return '<tr data-grupo="' + base.id + '"><td class="comb-posto"><div class="comb-posto-texto">' + comum('posto') + '<small>' + comum('cnpj') + '</small></div></td><td>' + comum('data') + '</td><td>' + esc(D.competenciaBr(base.data)) + '</td><td>' + comum('placa') + '</td><td>' + comum('km') + '</td>' + produto(principal) + produto(arla) + '<td>' + moeda(total) + '<small>Original: ' + moeda(Math.round((base.totalConjuntoOriginal || 0)*100)) + '</small></td><td><div class="comb-acoes"><button type="button" class="btn btn-sm btn-outline-primary" data-editar ' + (ocupado ? 'disabled' : '') + '>' + (edit ? 'Concluir' : 'Editar') + '</button>' + (edit ? '<button type="button" class="btn btn-sm btn-outline-secondary" data-cancelar ' + (ocupado ? 'disabled' : '') + '>Cancelar</button>' : '') + '<button type="button" class="btn btn-sm btn-outline-danger" data-excluir ' + (ocupado || pendente ? 'disabled' : '') + '>Excluir</button><button type="button" class="btn btn-sm btn-primary" data-confirmar ' + (ocupado || pendente || !podeConfirmar ? 'disabled' : '') + '>Confirmar</button></div></td></tr>';
     }).join('');
     el('combPlanLinhas').querySelectorAll('textarea.comb-texto').forEach(ajustarTexto);
@@ -143,8 +143,7 @@
     if (el('c_idx').value || Array.from(document.querySelectorAll('#combustivel > .glass-container:first-of-type input:not([type=hidden])')).some(function (c) { return c.value; })) {
       el('combPlanAviso').textContent = 'Salve ou cancele o formulário de combustível aberto antes de confirmar a planilha.'; return;
     }
-    var selecionados = Array.isArray(grupo) ? grupo.filter(function(x) { return status(x) === 'Disponível'; }) : itens.filter(function(x) { return x.selecionado && status(x) === 'Disponível'; });
-    if (Array.isArray(grupo) && selecionados.length !== grupo.length) { el('combPlanAviso').textContent = 'Confira os dados de todos os produtos deste abastecimento antes de confirmar.'; return; }
+    var selecionados = (Array.isArray(grupo) ? grupo : itens).filter(function(x) { return x.selecionado && status(x) === 'Disponível'; });
     if (!selecionados.length) return;
     if (!confirm('Confirmar ' + selecionados.length + ' item(ns), total ' + moeda(selecionados.reduce(function(s,x) {return s+x.totalCentavos;},0)) + '?')) return;
     ocupado = true; desenhar();
@@ -211,7 +210,7 @@
     box.addEventListener('click',function(ev) {
       if(ocupado)return;
       var grupo=grupoDaTela(ev.target);if(!grupo.length)return;
-      if(ev.target.closest('[data-confirmar]')) { confirmar(grupo);return; }
+      if(ev.target.closest('[data-confirmar]')) return confirmar(grupo);
       if(ev.target.closest('[data-cancelar]')) { finalizarEdicao(grupo, true);desenhar();return; }
       if(ev.target.closest('[data-editar]')) { if(grupo[0].editando) finalizarEdicao(grupo, false);else iniciarEdicao(grupo);desenhar(); }
       if(!pendente && ev.target.closest('[data-excluir]') && confirm('Excluir este abastecimento da prévia, incluindo seus produtos?')) {itens=itens.filter(function(x){return grupo.indexOf(x)<0;});desenhar();}
@@ -231,7 +230,12 @@
       }
       var cell=ev.target.closest('[data-item]');if(!cell)return;
       var x=itens.find(function(i){return i.id===Number(cell.dataset.item);});if(!x)return;
-      if(ev.target.matches('[data-selecionar]')){x.selecionado=ev.target.checked;atualizarResumo();return;}
+      if(ev.target.matches('[data-selecionar]')){
+        x.selecionado=ev.target.checked;
+        var botao=ev.target.closest('[data-grupo]').querySelector('[data-confirmar]');
+        if(botao)botao.disabled=pendente||!grupo.some(function(p){return p.selecionado&&status(p)==='Disponível';});
+        atualizarResumo();return;
+      }
       var k=ev.target.dataset.campo;if(!k)return;
       x[k]=['litros','valorLitro'].indexOf(k)>=0 ? D.numero(ev.target.value):ev.target.value;
       if(k==='litros'||k==='valorLitro') x.totalCentavos=Math.round(x.litros*x.valorLitro*100);

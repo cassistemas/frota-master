@@ -6,11 +6,16 @@ const path = require('node:path');
 const vm = require('node:vm');
 const fonte = fs.readFileSync(path.join(__dirname, '..', 'importar-rastreamento-pdf.js'), 'utf8');
 function ambiente() {
-  const campos = {}, salvos = [], avisos = [];
+  const campos = {}, salvos = [], avisos = [], eventos = {};
+  let painel;
   const ctx = {
-    document: { readyState: 'loading', addEventListener() {}, getElementById(id) {
-      return campos[id] ||= { hidden: false, textContent: '', innerHTML: '' };
-    } },
+    document: { readyState: 'loading', addEventListener() {},
+      createElement: () => ({ addEventListener: (tipo, fn) => { eventos[tipo] = fn; } }),
+      getElementById(id) {
+        if (id === 'cusPane-lancamentos') return { insertBefore: box => { painel = box; } };
+        if (id === 'cusRastArquivo' && !painel) return null;
+        return campos[id] ||= { hidden: false, textContent: '', innerHTML: '', addEventListener() {} };
+      } },
     db: { custos: [], custosRecorrentes: [], veiculos: [{ vplaca: 'ABC-1234' }, { vplaca: 'DEF-5G67' }] },
     setTimeout() {}, alert: msg => avisos.push(msg), confirm: () => true,
     fmModuloCarregado: () => true,
@@ -18,7 +23,8 @@ function ambiente() {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  const acesso = `window.rastTeste = { interpretar:interpretar, lancar:lancar, desenhar:desenhar, bloqueio:bloqueioConferencia,
+  const acesso = `window.iniciarRastTeste = iniciar;
+  window.rastTeste = { interpretar:interpretar, lancar:lancar, desenhar:desenhar, bloqueio:bloqueioConferencia,
     carregar:function(linhas) { var r = interpretar(linhas); conferencia = r; totalPdf = r.total;
       grupos = r.grupos.slice(); arquivo = 'teste.pdf'; competenciaPdf = r.competencia;
       grupos.forEach(function(g) { g.data = r.competencia + '-01'; }); return r; },
@@ -26,7 +32,8 @@ function ambiente() {
     editar:function(c) { grupos[0].cents = c; }
   };`;
   vm.runInContext(fonte.replace('  function iniciar() {', acesso + '\n  function iniciar() {'), ctx);
-  return { ctx, api: ctx.rastTeste, campos, salvos, avisos };
+  return { ctx, api: ctx.rastTeste, campos, salvos, avisos, eventos,
+    iniciar() { ctx.iniciarRastTeste(); return painel; } };
 }
 const cab = 'COMPETÊNCIA: 10/2026';
 const item = (valor = '4.482,43', contrato = 'G123-1') =>
@@ -127,11 +134,31 @@ test('diferença de R$ 103,45 aparece e bloqueia qualquer gravação', async () 
   assert.equal(r.diferenca, 10345);
   api.desenhar();
   assert.match(campos.cusRastResumo.textContent, /103,45/);
-  assert.equal(campos.cusRastLancarTodos.disabled, true);
+  assert.equal(campos.cusRastLancarSel.disabled, true);
   assert.match(campos.cusRastLinhas.innerHTML, /data-rast-lancar="0" disabled/);
   await api.lancar(api.grupos());
   assert.equal(ctx.db.custos.length, 0);
   assert.equal(salvos.length, 0);
+});
+test('selecionar todos e desmarcar um veículo grava apenas o marcado', async () => {
+  const { api, ctx, salvos, campos, eventos, iniciar } = ambiente();
+  assert.doesNotMatch(iniciar().innerHTML, /Lançar todos/);
+  api.carregar([cab, item(), 'DEF 5G67 Serviço adicional 103,45', ...resumo('4.585,88')]);
+  api.desenhar();
+  const mudar = target => eventos.change({ target });
+  const confirmar = () => eventos.click({ target: { closest: () => ({ id: 'cusRastLancarSel', dataset: {} }) } });
+  mudar({ id: 'cusRastTodos', checked: true });
+  assert.equal(campos.cusRastTodos.checked, true);
+  mudar({ dataset: { rastSel: '1' }, checked: false });
+  assert.equal(campos.cusRastTodos.indeterminate, true);
+  confirmar();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(ctx.db.custos.map(c => c.veiculo), ['ABC-1234']);
+  assert.equal(api.grupos().length, 1);
+  assert.equal(api.grupos()[0].veiculo, 'DEF-5G67');
+  assert.equal(campos.cusRastLancarSel.disabled, true);
+  confirmar();
+  assert.equal(salvos.length, 1);
 });
 test('item ilegível não desaparece: mostra texto escapado e bloqueia mesmo com totais iguais', async () => {
   const { api, campos, salvos } = ambiente();
