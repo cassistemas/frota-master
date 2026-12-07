@@ -21,18 +21,44 @@ test('calendário respeita meses e anos bissextos e o valor é calculado em cent
   assert.ok(Number.isNaN(centavos('25,001')));
 });
 
-test('salva um lançamento ativo por motorista e mês e permite corrigir seus dias', () => {
-  assert.match(salvar([]).mensagem, /valor diário/);
-  const base = valor([]).dados;
-  assert.match(salvar(base, {dias:['2028-02-30']}).mensagem, /dia válido/);
-  assert.match(salvar(base, {dias:[outroMes + '-01']}).mensagem, /dia válido/);
-  const primeiro = salvar(base, {dias:[mes + '-01', mes + '-01']}).dados;
-  assert.equal(totais(primeiro, mes).total, 2501);
-  assert.match(salvar(primeiro, {novoId:'l2'}).mensagem, /Já existe/);
-  const editado = salvar(primeiro, {id:'l1', versao:agora}).dados;
-  assert.equal(totais(editado, mes).total, 5002);
+test('lança dia a dia sem tarifa e calcula os valores quando a tarifa é definida', () => {
+  assert.match(salvar([], {dias:['2028-02-30']}).mensagem, /dia válido/);
+  assert.match(salvar([], {dias:[outroMes + '-01']}).mensagem, /dia válido/);
+  const primeiro = salvar([], {dias:[mes + '-01', mes + '-01']}).dados;
+  assert.deepEqual(primeiro[0].dias, [mes + '-01']);
+  assert.equal(primeiro[0].status, 'Pendente');
+  assert.match(mudar(primeiro, {acao:'status', status:'Enviadas RH'}).mensagem, /valor diário/);
+  assert.match(mudar(primeiro, {acao:'status', status:'Pago'}).mensagem, /valor diário/);
+  assert.equal(mudar(primeiro, {acao:'cancelar'}).dados[0].valorCanceladoCentavos, null);
+  const segundo = salvar(primeiro, {novoId:'l2', dias:[mes + '-29']}).dados;
+  assert.equal(segundo.length, 2);
+  assert.equal(totais(segundo, mes).dias, 2);
+  const comTarifa = valor(segundo).dados;
+  assert.equal(totais(comTarifa, mes).aPagar, 5002);
+});
+
+test('impede datas repetidas por motorista no mesmo mês, incluindo edições e lotes', () => {
+  const primeiro = salvar([], {dias:[mes + '-01']}).dados;
+  assert.match(salvar(primeiro, {novoId:'l2'}).mensagem, /01\/02\/2028/);
+  const segundo = salvar(primeiro, {novoId:'l2', dias:[mes + '-29']}).dados;
+  assert.match(salvar(segundo, {id:'l1', versao:agora}).mensagem, /29\/02\/2028/);
+  const editado = salvar(segundo, {id:'l1', versao:agora, dias:[mes + '-02', mes + '-03']}).dados;
+  assert.equal(totais(editado, mes).dias, 3);
   assert.equal(editado.length, 2);
   assert.match(salvar(editado, {id:'l1', versao:'versão antiga'}).mensagem, /mudou/);
+});
+
+test('exclui apenas o lançamento escolhido, inclusive se cancelado, sem apagar a tarifa ou outros dias', () => {
+  const primeiro = salvar(valor([]).dados, {dias:[mes + '-01']}).dados;
+  const segundo = salvar(primeiro, {novoId:'l2', dias:[mes + '-29']}).dados;
+  assert.match(mudar(segundo, {acao:'excluir', versao:'versão antiga'}).mensagem, /mudou/);
+  const excluido = mudar(segundo, {acao:'excluir'}).dados;
+  assert.deepEqual(excluido.map(r => r._rid), ['mobilidade-tarifa-' + mes, 'l2']);
+  assert.equal(totais(excluido, mes).aPagar, 2501);
+  assert.equal(totais(salvar(excluido, {novoId:'l3', dias:[mes + '-01']}).dados, mes).aPagar, 5002);
+  const cancelado = mudar(segundo, {acao:'cancelar'}).dados;
+  assert.deepEqual(mudar(cancelado, {acao:'excluir'}).dados, excluido);
+  assert.match(mudar(mudar(segundo, {acao:'status', status:'Pago'}).dados, {acao:'excluir'}).mensagem, /pagos não podem/);
 });
 
 test('valores de outros meses não afetam o fechamento anterior', () => {
