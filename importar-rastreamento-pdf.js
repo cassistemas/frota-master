@@ -57,26 +57,57 @@
     }
     return out;
   }
-  var RE = /^(G\d+-\d+)\s+(\d{2}\/\d{2}\/\d{4})\s+(\d+)\s+(?:(\d{10,})\s+)?([A-Z]{3}[\s-]?\d[A-Z0-9]\d{2})\s+(\d+)\s+(.+?)\s+(\d{2}\/\d{2}\/\d{4})\s+(\d{2}\/\d{2}\/\d{4})\s+(.+)$/i;
-  var RE_PLACA = /\b([A-Z]{3})[\s-]?(\d[A-Z0-9]\d{2})\b/i;
-  // O texto extraído do PDF pode omitir o zero final (1,5 = R$ 1,50).
+  var DATA = '\\d{2}/\\d{2}/\\d{4}';
+  var COD_CONTRATO = '(?:[A-Z]+\\s*[-./]?\\s*)?\\d[A-Z0-9]*(?:\\s*[-./–]\\s*[A-Z0-9]+)*';
+  var RE_PLACA = /\b([A-Z]{3})\s*[-–]?\s*(\d[A-Z0-9]\d{2})\b/i;
+  var RE_DATA_INICIAL = new RegExp('^' + DATA + '(?=\\s|$)');
+  var RE_INICIO_CONTRATO = new RegExp('^(' + COD_CONTRATO + ')\\s+(' + DATA + ')(?=\\s|$)', 'i');
+  var RE_SO_CONTRATO = new RegExp('^' + COD_CONTRATO + '$', 'i');
+  var RE_CONTRATO_LEGADO = /^G\S+\s+\d{2}\/\d{2}\/\d{4}/i;
+  var RE_VIGENCIA = new RegExp('^(.+?)\\s+(' + DATA + ')\\s+(' + DATA + ')(?:\\s+(.*))?$');
+  var MOEDA = '-?(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:,\\d{1,2})?';
+  var RE_VALORES = new RegExp('^(?:(?:R\\$\\s*)?' + MOEDA + '\\s+)+(?:R\\$\\s*)?(' + MOEDA + ')$', 'i');
+  // No leiaute alternativo (sem colunas verificáveis), só aceite valor com vírgula.
   var RE_DINHEIRO = /(?:^|\s)(?:R\$\s*)?(-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{1,2})\s*$/i;
-  // Sem vírgula, só use o total quando as colunas de valor do contrato estiverem presentes após a vigência.
-  var RE_TOTAL_INTEIRO = /^(?:R\$\s*)?-?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?\s+(?:R\$\s*)?(\d+)$/i;
-  function subtotal(l) { return /\b(SUB[ -]?TOTAL|TOTAL|TOTAIS|SOMA)\b/i.test(l); }
+  var RE_SUBTOTAL = /^(?:SUB[ -]?TOTAL|TOTAL|TOTAIS|SOMA)\b/i;
+  function inicioContrato(l) {
+    if (RE_DATA_INICIAL.test(l)) return null;
+    var m = l.match(RE_INICIO_CONTRATO), p = m && m[1].match(RE_PLACA);
+    // Uma cobrança avulsa pode começar pela placa seguida de sua data.
+    return p && p[0] === m[1] ? null : m;
+  }
+  function subtotal(l) {
+    return RE_SUBTOTAL.test(l) || (!inicioContrato(l) && !RE_CONTRATO_LEGADO.test(l) && /\b(?:SUB[ -]?TOTAL|TOTAL|TOTAIS|SOMA)\b/i.test(l));
+  }
   function itemLinha(l, equipamento) {
-    var p = l.match(RE_PLACA);
-    if (subtotal(l) || !p) return null;
-    var r = l.match(RE), decimal = l.match(RE_DINHEIRO);
-    var valorFinal = decimal || (r && r[10].match(RE_TOTAL_INTEIRO));
+    if (subtotal(l)) return null;
+    var inicio = inicioContrato(l), corpo = inicio ? texto(l.slice(inicio[0].length)) : l;
+    var p = corpo.match(RE_PLACA);
+    if (!p) return null;
+    var colunas, vigencia, valorFinal;
+    if (inicio) {
+      // Série e antena podem estar omitidas ou trazer identificadores não numéricos.
+      colunas = texto(corpo.slice(0, p.index)).split(/\s+/);
+      var depoisDaPlaca = texto(corpo.slice(p.index + p[0].length));
+      if (RE_PLACA.test(depoisDaPlaca)) return null;
+      vigencia = depoisDaPlaca.match(RE_VIGENCIA);
+      // Leia a última coluna monetária, nunca a data, quantidade ou o preço isolado.
+      valorFinal = vigencia && vigencia[4] && vigencia[4].match(RE_VALORES);
+    } else {
+      // Não trate um contrato malformado como linha avulsa com preço decimal.
+      if (RE_CONTRATO_LEGADO.test(l)) return null;
+      valorFinal = l.match(RE_DINHEIRO);
+    }
     if (!valorFinal) return null;
-    var valor = centavos(valorFinal[1]); if (!Number.isSafeInteger(valor) || valor <= 0) return null;
-    var datas = l.match(/\b\d{2}\/\d{2}\/\d{4}\b/g) || [];
-    // Uma linha de contrato incompleta não pode usar uma data ou preço intermediário como total.
-    if (decimal && /^G\S+/i.test(l) && (datas.length < 3 || !/\d{2}\/\d{2}\/\d{4}\s+.*\d,\d{1,2}\s*$/.test(l))) return null;
-    return { placa:placa(r ? r[5] : p[0]), alternativo:!r, detalhe:{
-      contrato:r ? r[1] : (/^(G\S+)/i.exec(l) || [,''])[1], serie:r ? r[3] : '', antena:r ? (r[4] || '') : '',
-      equipamento:equipamento, plano:r ? texto(r[7]) : l, inicio:r ? r[8] : (datas[1] || ''), fim:r ? r[9] : (datas[2] || ''),
+    var moeda = valorFinal[1];
+    var valor = centavos(moeda.includes(',') ? moeda : moeda.replace(/\./g, ''));
+    if (!Number.isSafeInteger(valor) || valor <= 0) return null;
+    var datasAvulsas = vigencia ? [] : (l.match(/\b\d{2}\/\d{2}\/\d{4}\b/g) || []);
+    return { placa:placa(p[0]), alternativo:!inicio, detalhe:{
+      contrato:inicio ? inicio[1].replace(/\s+/g, '').replace(/–/g, '-') : '',
+      serie:inicio ? colunas[0] : '', antena:inicio ? (colunas[1] || '') : '',
+      equipamento:equipamento, plano:vigencia ? vigencia[1].replace(/^\d+\s+/, '') : l,
+      inicio:vigencia ? vigencia[2] : (datasAvulsas[1] || ''), fim:vigencia ? vigencia[3] : (datasAvulsas[2] || ''),
       valor:valor / 100, linhaOriginal:l }, cents:valor };
   }
   function interpretar(linhas) {
@@ -95,19 +126,24 @@
       }
       if (resumo || subtotal(l)) continue;
       var item = itemLinha(l, equipamento);
-      // Linhas quebradas: reúna somente a continuação do mesmo contrato, nunca outra cobrança ou resumo.
-      if (!item && /^G\S+\s+\d{2}\/\d{2}\/\d{4}/i.test(l) && !RE_DINHEIRO.test(l)) {
-        var passos = 0;
-        while (!item && i + 1 < linhas.length && passos++ < 3) {
-          var proxima = texto(linhas[i + 1]);
-          if (!proxima || /^(G\S+|RESUMO|COMPET[ÊE]NCIA|EQUIPAMENTOS|CONTRATO|P[ÁA]GINA)\b/i.test(proxima) || subtotal(proxima)) break;
-          var outraPlaca = proxima.match(RE_PLACA), atualPlaca = l.match(RE_PLACA);
-          if (outraPlaca && atualPlaca) break;
-          l += ' ' + proxima; i++; item = itemLinha(l, equipamento);
+      var comecaContrato = inicioContrato(l) || RE_CONTRATO_LEGADO.test(l) ||
+        (RE_SO_CONTRATO.test(l) && RE_DATA_INICIAL.test(texto(linhas[i + 1])));
+      // Reúna trechos da mesma cobrança, sem absorver outro contrato, cabeçalho ou resumo.
+      if (!item && comecaContrato) {
+        var reunida = l;
+        for (var j = i + 1; !item && j < linhas.length && j <= i + 3; j++) {
+          var proxima = texto(linhas[j]).replace(/\s+/g, ' ');
+          if (!proxima || inicioContrato(proxima) || RE_CONTRATO_LEGADO.test(proxima) ||
+            /^(RESUMO|COMPET[ÊE]NCIA|EQUIPAMENTOS|CONTRATO|P[ÁA]GINA)\b/i.test(proxima) || RE_SUBTOTAL.test(proxima) ||
+            (RE_SO_CONTRATO.test(proxima) && RE_DATA_INICIAL.test(texto(linhas[j + 1]))) ||
+            (RE_PLACA.test(proxima) && (RE_PLACA.test(reunida) || itemLinha(proxima, equipamento)))) break;
+          reunida += ' ' + proxima;
+          item = itemLinha(reunida, equipamento);
+          if (item) { l = reunida; i = j; }
         }
       }
       if (!item) {
-        if (RE_PLACA.test(l) || /^G\S+\s+\d{2}\/\d{2}\/\d{4}/i.test(l) || RE_DINHEIRO.test(l)) {
+        if (RE_PLACA.test(l) || comecaContrato || RE_DINHEIRO.test(l)) {
           pendencias.push({ linha:numero, texto:l, motivo:'Possível cobrança não reconhecida' });
         }
         continue;

@@ -1,4 +1,7 @@
-/* Executar: node --test tests/importar-rastreamento-pdf.test.cjs */
+/* Executar: node --test tests/importar-rastreamento-pdf.test.cjs
+ * Para incluir o PDF real, aponte FM_PDFJS_BUILD para build/pdf.js do pdfjs-dist 3.11.174,
+ * com pdf.worker.js ao lado (mesma versão usada pelo navegador).
+ */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,7 +27,7 @@ function ambiente() {
   ctx.window = ctx;
   vm.createContext(ctx);
   const acesso = `window.iniciarRastTeste = iniciar;
-  window.rastTeste = { interpretar:interpretar, lancar:lancar, desenhar:desenhar, bloqueio:bloqueioConferencia,
+  window.rastTeste = { interpretar:interpretar, linhasPdf:linhasPdf, lancar:lancar, desenhar:desenhar, bloqueio:bloqueioConferencia,
     carregar:function(linhas) { var r = interpretar(linhas); conferencia = r; totalPdf = r.total;
       grupos = r.grupos.slice(); arquivo = 'teste.pdf'; competenciaPdf = r.competencia;
       grupos.forEach(function(g) { g.data = r.competencia + '-01'; }); return r; },
@@ -113,10 +116,58 @@ test('reconhece R$ 5,00, R$ 5,00 e R$ 159,00 e confere o total de R$ 4.880,43', 
   assert.equal(api.bloqueio(), '');
   assert.equal(ctx.db.custos.length, 0);
 });
+test('lê totais inteiros com códigos de contrato e colunas de identificação variadas', () => {
+  const { api, ctx, campos } = ambiente();
+  const r = api.carregar([
+    cab, item('4.711,43'),
+    'G 123 - A 01/10/2026 345 ANT-12 TRP-2H05 1 Licença Acesso Gestor 01/10/2026 31/10/2026 10 0 5',
+    '124/2 01/10/2026 TRP - 2H05 1 Licença Adicional 01/10/2026 31/10/2026 R$ 8,50 R$ 5',
+    'C125', '01/10/2026 EQ-123 TRP 2H05 1 Telemetria Total',
+    '01/10/2026 31/10/2026 180,00', '159',
+    ...resumo('4.880,43')
+  ]);
+  api.desenhar();
+  const trp = r.grupos.find(g => g.placa === 'TRP2H05');
+  assert.deepEqual(Array.from(trp.itens, d => d.valor), [5, 5, 159]);
+  assert.deepEqual(Array.from(trp.itens, d => d.contrato), ['G123-A', '124/2', 'C125']);
+  assert.equal(trp.cents, 16900);
+  assert.equal(r.soma, 488043);
+  assert.equal(r.diferenca, 0);
+  assert.equal(r.pendencias.length, 0);
+  assert.match(campos.cusRastResumo.textContent, /Diferença \(PDF − reconhecido\): R\$\s*0,00/);
+  assert.equal(ctx.db.custos.length, 0);
+});
+
+const pdfjsBuild = process.env.FM_PDFJS_BUILD;
+test('extrai e confere o GetRelatorioDemonstrativo.pdf com o leitor usado no navegador', {
+  skip: !pdfjsBuild && 'Informe FM_PDFJS_BUILD para rodar a regressão com o PDF real'
+}, async () => {
+  const { api, ctx, campos, salvos } = ambiente();
+  ctx.pdfjsLib = require(path.resolve(pdfjsBuild));
+  const pdf = fs.readFileSync(path.join(__dirname, '.fixtures', 'GetRelatorioDemonstrativo.pdf'));
+  const linhas = await api.linhasPdf(Uint8Array.from(pdf));
+  const r = api.carregar(linhas);
+  api.desenhar();
+  const trp = r.grupos.find(g => g.placa === 'TRP2H05');
+  assert.deepEqual(Array.from(r.pendencias), []);
+  assert.equal(r.total, 488043);
+  assert.equal(r.soma, 488043);
+  assert.equal(r.diferenca, 0);
+  assert.ok(trp, 'O demonstrativo deve vincular as cobranças à TRP-2H05');
+  const valores = Array.from(trp.itens, d => d.valor);
+  assert.equal(valores.filter(v => v === 5).length, 2);
+  assert.ok(valores.includes(159));
+  assert.match(campos.cusRastResumo.textContent, /Diferença \(PDF − reconhecido\): R\$\s*0,00/);
+  assert.equal(api.bloqueio(), '');
+  assert.equal(ctx.db.custos.length, 0);
+  assert.equal(salvos.length, 0);
+});
+
 test('valor inteiro ambíguo permanece pendente e impede gravação mesmo com o total conferido', async () => {
   for (const linha of [
     'G123-2 01/10/2026 123 ABC-1234 1 Plano mensal 5',
     item('5', 'G123-2').replace('0,00 5', '5'),
+    item('5', 'C124/2').replace('0,00 5', '5,00'),
     'DEF-5G67 Serviço adicional 5'
   ]) {
     const { api, ctx, salvos } = ambiente();
