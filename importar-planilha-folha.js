@@ -11,18 +11,30 @@
   function cents(v) { var s = texto(v).replace(/R\$\s*/g, '').replace(/\s/g, ''); if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.'); return s !== '' && Number.isFinite(Number(s)) ? Math.round(Number(s) * 100) : NaN; }
   function ler(wb) {
     var nome = wb.SheetNames.find(function (n) { return norm(n) === 'CUSTO POR FUNCIONARIO'; });
-    if (!nome) throw new Error('Aba Custo por Funcionário não encontrada.');
+    if (!nome) throw new Error('Aba obrigatória “Custo por Funcionário” não encontrada. Abas no arquivo: '+(wb.SheetNames.join(', ')||'nenhuma')+'.');
     var ws = wb.Sheets[nome], range = XLSX.utils.decode_range(ws['!ref'] || 'A1'), cab = -1, mapa = {};
     for (var r = 0; r <= Math.min(range.e.r, 20); r++) {
       var tmp = {};
       for (var c = 0; c <= range.e.c; c++) { var ce = ws[XLSX.utils.encode_cell({r:r,c:c})]; if (ce) tmp[norm(ce.v)] = c; }
       if (tmp.FUNCIONARIO !== undefined && tmp['SALARIO MENSAL'] !== undefined) { cab = r; mapa = tmp; break; }
     }
-    if (cab < 0) throw new Error('Cabeçalhos de funcionário e salário não encontrados.');
+    if (cab < 0) throw new Error('A aba “'+nome+'” precisa ter os cabeçalhos “Funcionário” e “Salário mensal” na mesma linha, entre as linhas 1 e 21.');
     var obrig = ['Salário mensal','HE 50% R$','HE 100% R$','HE noturna 50% R$','HE noturna 100% R$','DSR variáveis','Diárias de viagem','Outras verbas tributáveis (Encar. prov)','Outras verbas não tributáveis','CPP patronal','RAT × FAP','Terceiros','FGTS mês','Total benefícios','Prov. 13º','Prov. férias','Prov. 1/3 férias','Encargos sobre provisões','Prov. multa FGTS (VARIÁVEL)','Outras provisões','Custo mensal total','Custo anual'];
-    obrig.forEach(function (n) { if (mapa[norm(n)] === undefined) throw new Error('Coluna ausente: ' + n); });
-    function cel(r, n) { return ws[XLSX.utils.encode_cell({r:r,c:mapa[norm(n)]})]; }
-    function valor(r, n) { var ce = cel(r,n); if (!ce || ce.v == null || ce.v === '') { if ((ce && ce.f) || ['Custo mensal total','Custo anual','Total benefícios','CPP patronal','FGTS mês','Prov. 13º','Prov. férias'].indexOf(n)>=0) throw new Error(n + ': resultado ausente. Recalcule e salve no Excel.'); return 0; } if (ce.t === 'e' || typeof ce.v !== 'number' || !Number.isFinite(ce.v) || ce.v < 0) throw new Error(n + ': valor inválido.'); return ce.v; }
+    var ausentes = obrig.filter(function (n) { return mapa[norm(n)] === undefined; });
+    if (ausentes.length) throw new Error('Colunas obrigatórias ausentes na linha '+(cab+1)+': '+ausentes.join('; ')+'.');
+    function endereco(r, n) { return XLSX.utils.encode_cell({r:r,c:mapa[norm(n)]}); }
+    function cel(r, n) { return ws[endereco(r,n)]; }
+    function valor(r, n) {
+      var ref = endereco(r,n), ce = ws[ref], local = n+' ('+ref+')';
+      if (!ce || ce.v == null || ce.v === '') {
+        if ((ce && ce.f) || ['Custo mensal total','Custo anual','Total benefícios','CPP patronal','FGTS mês','Prov. 13º','Prov. férias'].indexOf(n)>=0) throw new Error(local+': resultado ausente. Preencha a célula ou recalcule a fórmula e salve no Excel.');
+        return 0;
+      }
+      if (ce.t === 'e') throw new Error(local+': a célula contém um erro do Excel. Corrija a fórmula ou o valor na planilha.');
+      if (typeof ce.v !== 'number' || !Number.isFinite(ce.v)) throw new Error(local+': valor inválido. Informe um número, não texto.');
+      if (ce.v < 0) throw new Error(local+': valor negativo. A importação exige valores não negativos.');
+      return ce.v;
+    }
     function soma(r, nomes) { return Math.round(nomes.reduce(function (s,n) { return s + valor(r,n); },0)*100); }
     var saida = [];
     for (r = cab + 1; r <= range.e.r; r++) {
@@ -33,8 +45,9 @@
         item.valores = [soma(r,['Salário mensal']), soma(r,obrig.slice(1,9)), soma(r,obrig.slice(9,13)), soma(r,['Total benefícios']), soma(r,obrig.slice(14,20))];
         item.totalOrigem = soma(r,['Custo mensal total']); item.anualOrigem = soma(r,['Custo anual']); item.diarias = soma(r,['Diárias de viagem']);
         item.componentes = {}; obrig.forEach(function(n){item.componentes[n]=valor(r,n);});
-        var dif = item.totalOrigem - item.valores.reduce(function(s,v){return s+v;},0);
-        if (Math.abs(dif) > 2 || item.valores[4]+dif < 0) throw new Error('Componentes não conferem com o total mensal.');
+        var totalComponentes = item.valores.reduce(function(s,v){return s+v;},0);
+        var dif = item.totalOrigem - totalComponentes;
+        if (Math.abs(dif) > 2 || item.valores[4]+dif < 0) throw new Error('Componentes não conferem com “Custo mensal total” ('+endereco(r,'Custo mensal total')+'): soma de '+moeda(totalComponentes)+'; planilha de '+moeda(item.totalOrigem)+'.');
         item.originais = item.valores.slice(); item.valores[4] += dif; item.ajuste = dif;
         item.detalhados = [soma(r,['Salário mensal']),soma(r,['DSR variáveis','Outras verbas tributáveis (Encar. prov)','Outras verbas não tributáveis']),soma(r,['Diárias de viagem']),soma(r,['HE 50% R$','HE 100% R$','HE noturna 50% R$','HE noturna 100% R$']),soma(r,['CPP patronal','Terceiros']),soma(r,['FGTS mês']),0,soma(r,['RAT × FAP']),soma(r,['Total benefícios']),soma(r,['Prov. 13º']),soma(r,['Prov. férias','Prov. 1/3 férias']),soma(r,['Encargos sobre provisões','Prov. multa FGTS (VARIÁVEL)','Outras provisões'])];
         [[0],[1,2,3],[4,5,6,7],[8],[9,10,11]].forEach(function(indices,k){var delta=item.valores[k]-indices.reduce(function(s,i){return s+item.detalhados[i];},0),i=indices.slice().reverse().find(function(i){return item.detalhados[i]+delta>=0;});if(i===undefined)throw new Error('Valores detalhados não conferem.');item.detalhados[i]+=delta;});
@@ -118,7 +131,20 @@
     editor.innerHTML='<h5>Editar prévia da folha</h5><div class="cus-form-grid cus-payroll-grid"><div><label for="folhaEditorMotorista">Motorista</label><input id="folhaEditorMotorista" list="cusMotoristasLista" class="form-control"></div><div><label for="folhaEditorVeiculo">Veículo</label><select id="folhaEditorVeiculo" class="form-select"></select></div></div><div id="folhaEditorValores" class="cus-form-grid cus-payroll-grid"></div><p id="folhaEditorMensagem" class="cus-note" role="status"></p><div class="cus-form-actions"><button type="button" id="folhaEditorCancelar" class="btn btn-outline-secondary">Cancelar</button><button type="button" id="folhaEditorSalvar" class="btn btn-primary">Aplicar na prévia</button></div>';
     box.appendChild(editor);
     var lista=pane.querySelector('#cusFolhaLista');if(lista&&lista.parentElement)pane.insertBefore(box,lista.parentElement);else pane.appendChild(box);
-    el('folhaImportArquivo').addEventListener('change',async function(ev){var file=ev.target.files&&ev.target.files[0];if(!file||ocupado)return;itens=[];desenhar();try{if(!/\.xlsx?$/i.test(file.name)||file.size>20*1024*1024)throw new Error('Selecione uma planilha Excel de até 20 MB.');if(!window.XLSX)throw new Error('Leitor Excel indisponível.');arquivo=file.name;itens=ler(XLSX.read(await file.arrayBuffer(),{type:'array',cellFormula:true}));el('folhaImportMensagem').textContent=arquivo;}catch(e){el('folhaImportMensagem').textContent=e.message;}finally{ev.target.value='';desenhar();}});
+    el('folhaImportArquivo').addEventListener('change',async function(ev){
+      var file=ev.target.files&&ev.target.files[0];if(!file||ocupado)return;
+      itens=[];desenhar();el('folhaImportMensagem').textContent='Lendo '+file.name+'…';
+      try{
+        if(!/\.xlsx?$/i.test(file.name)||file.size>20*1024*1024)throw new Error('Selecione uma planilha Excel de até 20 MB.');
+        if(!window.XLSX)throw new Error('Leitor Excel indisponível. Recarregue a página e tente novamente.');
+        arquivo=file.name;itens=ler(XLSX.read(await file.arrayBuffer(),{type:'array',cellFormula:true}));
+        var bloqueadas=itens.filter(function(x){return x.erro;});
+        el('folhaImportMensagem').textContent=bloqueadas.length
+          ? arquivo+' — '+bloqueadas.length+' de '+itens.length+' linha(s) com erro na planilha. Linha '+bloqueadas[0].linha+': '+bloqueadas[0].erro
+          : arquivo;
+      }catch(e){el('folhaImportMensagem').textContent='Não foi possível abrir a prévia de '+file.name+': '+e.message;}
+      finally{ev.target.value='';desenhar();}
+    });
     el('folhaImportMes').value=new Date().getFullYear()+'-'+String(new Date().getMonth()+1).padStart(2,'0');
     el('folhaImportMes').addEventListener('change',function(){itens.forEach(function(x){x.revisado=false;});desenhar();});
     box.addEventListener('input',function(ev){if(ocupado)return;var t=ev.target;if(!t.hasAttribute('data-folha-motorista'))return;var i=Number(t.dataset.folhaMotorista),x=itens[i];if(!x||x.confirmado)return;x.motorista=t.value;x.revisado=false;atualizarLinha(i);});
