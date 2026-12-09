@@ -411,13 +411,65 @@ test('Filtrar aplica os critérios só ao clicar, e Limpar Filtros restaura a li
   assert.equal(tentativas(), 0);
 });
 
+test('Excel e PDF exportam os mesmos lançamentos da consulta, sem gravar no banco', () => {
+  const outraCompetencia = salvar([], {mes:outroMes, novoId:'l3', dias:[outroMes + '-01']}).dados;
+  const registros = salvar(salvar(valor(outraCompetencia).dados).dados, {novoId:'l2', motorista:'Bruno', motoristaId:'m2', dias:[mes + '-29']}).dados;
+  const cancelados = mudar(registros, {acao:'cancelar'}).dados;
+  const dados = valor(cancelados, mes, 3000, 2501).dados;
+  const copia = structuredClone(dados);
+  const arquivos = [], planilha = {D6:{}, D7:{}};
+  let celulas, tabela;
+  const contexto = {
+    XLSX:{utils:{aoa_to_sheet(dados) { celulas = dados; return planilha; }, book_new:() => ({}), book_append_sheet() {}},
+      writeFile:(_, nome) => arquivos.push(nome)},
+    jspdf:{jsPDF:class {
+      internal = {pageSize:{getWidth:() => 297}};
+      setFontSize() {}
+      text() {}
+      splitTextToSize(texto) { return [texto]; }
+      autoTable(opcoes) { tabela = opcoes; }
+      save(nome) { arquivos.push(nome); }
+    }}
+  };
+  const script = fs.readFileSync(path.join(__dirname, '..', 'diarias-mobilidade-exportacao.js'), 'utf8');
+  vm.runInNewContext(script, contexto);
+  const {el, disparar, tentativas} = montarMobilidade(dados, {FMMobilidadeExportacao:contexto.FMMobilidadeExportacao});
+  const exportar = formato => disparar('exportar_' + formato, 'click');
+  const linhas = dados => JSON.parse(JSON.stringify(dados));
+
+  assert.equal(el('exportar_excel').disabled, false);
+  exportar('excel');
+  assert.deepEqual(linhas(celulas.slice(5)), [
+    ['Bruno', 1, '29/02/2028', 30, 'Pendente'],
+    ['Ana', 2, '01/02/2028, 29/02/2028', 50.02, 'Cancelado']
+  ]);
+  assert.equal(planilha.D7.z, '"R$" #,##0.00');
+
+  el('filtro_status').value = 'Cancelado';
+  el('filtro_inicio').value = mes + '-29';
+  disparar('filtros_aplicar', 'click');
+  el('filtro_status').value = 'Pago'; // O campo ainda não foi aplicado à consulta.
+  exportar('pdf');
+  assert.deepEqual(linhas(tabela.body), [['Ana', 2, '01/02/2028, 29/02/2028', 'R$ 50,02', 'Cancelado']]);
+  assert.equal(tabela.showHead, 'everyPage');
+
+  disparar('filtros_aplicar', 'click');
+  assert.equal(el('exportar_excel').disabled, true);
+  assert.equal(el('exportar_pdf').disabled, true);
+  exportar('excel');
+  exportar('pdf');
+  assert.deepEqual(arquivos, [`mobilidade-${mes}.xlsx`, `mobilidade-${mes}.pdf`]);
+  assert.deepEqual(dados, copia);
+  assert.equal(tentativas(), 0);
+});
+
 test('Mobilidade é carregada como aba de Diárias e mantém persistência separada', () => {
   const ler = nome => fs.readFileSync(path.join(__dirname, '..', nome), 'utf8');
   const html = ler('index.html');
   const script = ler('diarias-mobilidade.js');
   assert.match(html, /id="diarias"[\s\S]*?id="diAbaMobilidade"[^>]*>Mobilidade<\/button>/);
   assert.match(html, /id="diMobilidadeConteudo" hidden/);
-  assert.match(html, /src="\.\/diarias-mobilidade\.js\?v=/);
+  assert.match(html, /src="\.\/diarias-mobilidade-exportacao\.js\?v=[^"]+"[^>]*><\/script>\s*<script src="\.\/diarias-mobilidade\.js\?v=/);
   assert.match(script, /db\.motoristas/);
   assert.match(script, /permissoes\?\.diarias === true/);
   assert.match(script, /runTransaction/);

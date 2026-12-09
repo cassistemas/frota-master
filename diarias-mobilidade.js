@@ -176,6 +176,10 @@
             <button type="button" id="mb_filtros_limpar" class="btn btn-outline-secondary">Limpar Filtros</button>
           </div>
         </div><div id="mb_filtro_info" class="small text-muted mt-2" role="status"></div></fieldset>
+        <div class="d-flex flex-wrap gap-2 mb-2" role="group" aria-label="Exportar lançamentos da consulta">
+          <button type="button" id="mb_exportar_excel" class="btn btn-outline-success" disabled>Exportar Excel</button>
+          <button type="button" id="mb_exportar_pdf" class="btn btn-outline-danger" disabled>Exportar PDF</button>
+        </div>
         <div id="mb_aviso_lista" class="small mb-2" role="status" aria-live="polite"></div>
         <dialog id="mb_confirmacao" aria-labelledby="mb_confirmacao_titulo" aria-describedby="mb_confirmacao_texto">
           <h4 id="mb_confirmacao_titulo"></h4>
@@ -206,6 +210,8 @@
     });
     el('mb_filtros_aplicar').addEventListener('click', aplicarFiltros);
     el('mb_filtros_limpar').addEventListener('click', () => { limparFiltros(); render(); });
+    el('mb_exportar_excel').addEventListener('click', () => exportarConsulta('excel'));
+    el('mb_exportar_pdf').addEventListener('click', () => exportarConsulta('pdf'));
     el('mb_lista').addEventListener('change', alterarStatus);
     el('mb_lista').addEventListener('click', executarAcao);
     const dialogo = el('mb_confirmacao');
@@ -334,17 +340,39 @@
     filtro.value = nomesFiltro.has(filtroAtual) ? filtroAtual : '';
     renderLista(registros);
   }
+  const registrosFiltrados = registros => filtrosAplicados.dataForaDoMes ? [] : filtrarLancamentos(registros, filtrosAplicados);
+  const valorDoLancamento = (r, rate) => ativa(r) ? (rate > 0 ? r.dias.length * rate : null) : r.valorCanceladoCentavos;
+  function exportarConsulta(formato) {
+    if (!habilitado() || !pronto() || ocupado || erroLeitura || painel()?.hidden) return;
+    const visiveis = registrosFiltrados(registrosDoMes());
+    if (!visiveis.length) return;
+    const {motorista, nomeMotorista, status, inicio, fim} = filtrosAplicados;
+    const filtro = [motorista && `Motorista: ${nomeMotorista || 'selecionado'}`, status && `Status: ${status}`,
+      inicio && `A partir de ${dataBR(inicio)}`, fim && `Até ${dataBR(fim)}`].filter(Boolean).join(' | ') || 'Nenhum';
+    const linhas = visiveis.map(r => ({motorista:r.motorista, dias:r.dias.length, datas:r.dias.map(dataBR).join(', '),
+      valorCentavos:valorDoLancamento(r, baseValor), status:r.status}));
+    const tipo = formato === 'excel' ? 'Excel' : 'PDF';
+    try {
+      root.FMMobilidadeExportacao[formato]({competencia:mes, filtro, linhas});
+      el('mb_aviso_lista').textContent = `Arquivo ${tipo} gerado.`;
+    } catch (err) {
+      console.error('Exportação de Mobilidade:', err);
+      el('mb_aviso_lista').textContent = `Não foi possível gerar o ${tipo}. Recarregue a página e tente novamente.`;
+    }
+  }
   function renderLista(registros) {
     const {motorista, status, inicio, fim, dataForaDoMes} = filtrosAplicados;
     const comFiltro = motorista || status || inicio || fim;
     const intervaloInvertido = inicio && fim && inicio > fim;
-    const visiveis = dataForaDoMes ? [] : filtrarLancamentos(registros, filtrosAplicados);
+    const visiveis = registrosFiltrados(registros);
     el('mb_filtro_info').textContent = dataForaDoMes ? 'Informe Datas Dentro Da Competência.' : intervaloInvertido ? 'A Data Final Deve Ser Igual Ou Posterior À Data Inicial.' : comFiltro && pronto() ? `Exibindo ${visiveis.length} De ${registros.length} Lançamentos.` : '';
     const rate = baseValor;
     const desligado = desativado(!pronto() || ocupado);
+    el('mb_exportar_excel').disabled = el('mb_exportar_pdf').disabled = !pronto() || ocupado || erroLeitura || !visiveis.length;
     el('mb_lista').innerHTML = visiveis.map(r => {
       const id = esc(r._rid), ativo = ativa(r);
-      const valor = ativo ? (rate ? dinheiro(r.dias.length * rate) : 'Sem Valor Definido') : r.valorCanceladoCentavos == null ? 'Sem Valor Definido' : dinheiro(r.valorCanceladoCentavos);
+      const valorCentavos = valorDoLancamento(r, rate);
+      const valor = valorCentavos == null ? 'Sem Valor Definido' : dinheiro(valorCentavos);
       const data = r.dias.map(dataBR).join(', ');
       const status = ativo ? `<select class="form-select form-select-sm fm-status-rapido fm-status-plantao fm-status-cor-${statusCor[r.status]}" data-mb-status="${id}" aria-label="Status de ${esc(r.motorista)} em ${esc(data)}" data-enter-ignore${desligado}>${situacoes.map(s => `<option value="${esc(s)}"${s === r.status ? ' selected' : ''}${desativado(!rate && s === 'Pago' && s !== r.status)}>${s}</option>`).join('')}</select>` : '<span class="badge text-bg-secondary">Cancelado</span>';
       const acoesAtivo = ativo ? `<button type="button" class="btn btn-sm btn-outline-primary" data-mb-acao="editar" data-id="${id}"${desligado}>Editar</button><button type="button" class="btn btn-sm btn-outline-danger" data-mb-acao="cancelar" data-id="${id}"${desligado}>Cancelar Lançamento</button>` : '';
