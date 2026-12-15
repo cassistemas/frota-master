@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {dia, centavos, calcular, alterar} = require('../diarias-terceiros.js');
+const {dia, centavos, calcular, alterar, custosEncerrados, linhasHistorico} = require('../diarias-terceiros.js');
 
 const hoje = '2026-03-05';
 const base = () => ({registros:[], padrao:0});
@@ -58,4 +58,52 @@ test('sinaliza pagamento a maior, bloqueia revisão antiga e não altera valores
     assert.equal(dados.registros[0].valor, 15000);
     dados = alterar(dados, {tipo:'excluir', id:antiga.id, rev:dados.registros[0].rev}, hoje);
     assert.deepEqual(dados.registros, []);
+});
+
+test('reconhece o total no fim da viagem, no mês de encerramento e sem duplicar pagamentos', () => {
+    let dados = alterar(base(), novo({inicio:'2026-02-28', fim:hoje, valor:12345}), hoje);
+    assert.deepEqual(custosEncerrados(dados.registros, '2026-03-04'), []);
+    const [custo] = custosEncerrados(dados.registros, hoje);
+    assert.equal(custo.valor, 740.70);
+    assert.equal(custo.competencia, '2026-03');
+    assert.equal(custo.data, hoje);
+    assert.equal(custo.categoria, 'Diárias / Adicionais');
+    assert.equal(custo.veiculo, 'ABC1D23');
+    assert.equal(custo.automatico, true);
+    dados = pagar(dados, 'adiantamento', 14070);
+    dados = pagar(dados, 'final', 60000);
+    assert.deepEqual(custosEncerrados(dados.registros, hoje), [custo]);
+});
+
+test('corrige o custo pelo ID da viagem e retira o custo ao reabrir ou excluir', () => {
+    let dados = alterar(base(), novo({fim:hoje}), hoje);
+    const [antes] = custosEncerrados(dados.registros, hoje);
+    const igual = {...dados.registros[0], id:'outra-viagem'};
+    assert.equal(custosEncerrados([...dados.registros, igual], hoje).length, 2);
+    const editar = campos => alterar(dados, {...novo(campos), edicao:true, rev:dados.registros[0].rev}, hoje);
+    dados = editar({fim:'2026-03-04', placa:'XYZ9A87', valor:10025});
+    const [depois] = custosEncerrados(dados.registros, hoje);
+    assert.equal(depois.id, antes.id);
+    assert.equal(depois.origemChave, antes.origemChave);
+    assert.equal(depois.veiculo, 'XYZ9A87');
+    assert.equal(depois.data, '2026-03-04');
+    assert.equal(depois.valor, 401);
+    assert.deepEqual(custosEncerrados(editar({fim:''}).registros, hoje), []);
+    const excluido = alterar(dados, {tipo:'excluir', id:dados.registros[0].id, rev:dados.registros[0].rev}, hoje);
+    assert.deepEqual(custosEncerrados(excluido.registros, hoje), []);
+});
+
+test('histórico lista só data, tipo e valor, em ordem cronológica e sem alterar o registro', () => {
+    const pagamentos = [
+        {id:'pg-2', data:'2026-03-04', tipo:'adiantamento', valor:15000},
+        {id:'pg-1', data:'2026-03-02', tipo:'adiantamento', valor:20000},
+        {id:'pg-3', data:hoje, tipo:'final', valor:40000}
+    ];
+    assert.deepEqual(linhasHistorico(pagamentos), [
+        {data:'2026-03-02', tipo:'Adiantamento', valor:20000},
+        {data:'2026-03-04', tipo:'Adiantamento', valor:15000},
+        {data:hoje, tipo:'Pagamento final', valor:40000}
+    ]);
+    assert.equal(pagamentos[0].id, 'pg-2');
+    assert.deepEqual(linhasHistorico([]), []);
 });

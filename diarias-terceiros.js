@@ -64,7 +64,28 @@
         }
         return {...dados, registros};
     }
-    if (typeof module === 'object' && module.exports) module.exports = {dia, centavos, calcular, alterar};
+    function custosEncerrados(registros, hoje = hojeLocal()) {
+        const custos = [];
+        for (const r of registros) {
+            const inicio = dia(r.inicio), fim = dia(r.fim);
+            if (!r.id || !r.placa || !Number.isFinite(inicio) || !Number.isFinite(fim) || fim < inicio || r.fim > hoje) continue;
+            const total = (fim - inicio + 1) * r.valor;
+            if (!Number.isSafeInteger(total) || total <= 0) continue;
+            custos.push({
+                id:'diaria-terceiro:' + r.id, origemChave:'diaria-terceiro:' + r.id,
+                automatico:true, origem:'diarias_terceiros', categoria:'Diárias / Adicionais', tipo:'variavel',
+                veiculo:r.placa, motorista:r.nome, data:r.fim, competencia:r.fim.slice(0, 7),
+                descricao:'Diárias de motorista terceiro — ' + r.nome, valor:total / 100, status:'Realizado', rateio:'nao'
+            });
+        }
+        return custos;
+    }
+    function linhasHistorico(pagamentos) {
+        return pagamentos.slice().sort((a,b) => a.data.localeCompare(b.data)).map(p => ({
+            data:p.data, tipo:p.tipo === 'final' ? 'Pagamento final' : 'Adiantamento', valor:p.valor
+        }));
+    }
+    if (typeof module === 'object' && module.exports) module.exports = {dia, centavos, calcular, alterar, custosEncerrados, linhasHistorico};
     if (!root.document) return;
     const el = id => document.getElementById(id);
     const campo = nome => el('dt_' + nome);
@@ -76,7 +97,10 @@
     const brl = c => moeda.format(c / 100);
     const dataBR = d => d ? d.split('-').reverse().join('/') : 'Em aberto';
     const idNovo = () => fmNovoRegistroId();
-    const permitido = () => !!auth.currentUser && typeof usuarioLogado !== 'undefined' && !!usuarioLogado && (usuarioLogado.tipo === 'admin' || usuarioLogado.permissoes?.diarias === true);
+    const temAcesso = modulo => !!auth.currentUser && typeof usuarioLogado !== 'undefined' && !!usuarioLogado && (usuarioLogado.tipo === 'admin' || usuarioLogado.permissoes?.[modulo] === true);
+    const permitido = () => temAcesso('diarias');
+    const podeLerCustos = () => temAcesso('custos');
+    const podeLer = () => permitido() || podeLerCustos();
     const placas = () => (db.veiculos || []).map(v => String(v.vplaca || '').trim()).filter(Boolean);
     const normal = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const placaChave = s => normal(s).replace(/[^a-z0-9]/g, '');
@@ -90,7 +114,7 @@
             alvo.classList.toggle('text-danger', erro && !!alvo.textContent);
         }
     }
-    let dados = {registros:[], padrao:0}, pronto = false, ocupado = false, erroLeitura = '', edicao = null, pagamento = null, cancelarEscuta = null, sessao = 0;
+    let dados = {registros:[], padrao:0}, pronto = false, ocupado = false, erroLeitura = '', edicao = null, pagamento = null, historico = null, cancelarEscuta = null, sessao = 0;
     const ref = () => dbCloud.collection('frota').doc('diariasTerceiros');
     function ler(snap) {
         if (!snap.exists) return {registros:[], padrao:0};
@@ -99,16 +123,22 @@
         return d;
     }
     const podeGravar = () => permitido() && pronto && !ocupado && !erroLeitura && !!auth.currentUser;
+    function atualizarGestao() {
+        if (!podeLerCustos()) return;
+        root.renderCustosFrota?.(true);
+        root.renderResultadoFrota?.();
+    }
     function escutar() {
-        if (cancelarEscuta || !auth.currentUser || !permitido()) return;
+        if (cancelarEscuta || !podeLer() || auth.currentUser.uid !== uid) return;
         const atual = sessao;
         cancelarEscuta = ref().onSnapshot({includeMetadataChanges:true}, snap => {
-            if (atual !== sessao || !permitido() || snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+            if (atual !== sessao || !podeLer() || auth.currentUser.uid !== uid || snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
             try { dados = ler(snap); pronto = true; erroLeitura = ''; }
             catch (_) { pronto = false; erroLeitura = 'O banco retornou um formato inesperado. Nenhum dado foi alterado.'; }
             render();
+            atualizarGestao();
         }, () => {
-            if (atual !== sessao || !permitido()) return;
+            if (atual !== sessao || !podeLer() || auth.currentUser.uid !== uid) return;
             pronto = false;
             erroLeitura = 'Não foi possível ler as diárias no banco. Confira sua conexão ou o acesso ao módulo.';
             cancelarEscuta = null;
@@ -157,7 +187,7 @@
         painel().innerHTML = `
             <div class="glass-container">
                 <h4>Diárias Mot. Terceiro</h4>
-                <p class="text-muted">Conte os dias corridos, incluindo início e fim. Sem fim informado, o valor acumula até hoje. Esta aba não gera lançamentos em outros módulos.</p>
+                <p class="text-muted">A contagem inclui o primeiro e o último dia. Sem data final, o valor acumula até hoje. Quando a viagem se encerra, o total entra no custo do veículo no mês do encerramento, mesmo que ainda haja saldo a pagar.</p>
                 <div id="dt_conexao" class="text-muted small mb-2" role="status"></div>
                 <details class="mb-3"><summary>Configurar valor diário padrão</summary>
                     <form id="dt_formPadrao" class="row g-2 align-items-end mt-1">
@@ -197,6 +227,10 @@
                 <small class="text-muted">O pagamento final fica disponível após o término do período e registra o saldo integral.</small>
                 <div class="mt-2">${botao('Fechar pagamentos','fecharPagamento')}</div>
             </div>
+            <dialog id="dt_painelHistorico" class="glass-container" aria-label="Histórico de pagamentos" style="margin:auto; width:min(32rem, calc(100% - 2rem)); max-height:80vh; overflow:auto">
+                <button type="button" class="btn-close d-block ms-auto mb-2" data-dt-acao="fecharHistorico" aria-label="Fechar histórico" autofocus></button>
+                <ul id="dt_historicoConsulta" class="list-group"></ul>
+            </dialog>
             <div class="glass-container">
                 <h5>Lançamentos</h5>
                 <div class="row g-2 mb-3">
@@ -213,6 +247,7 @@
         painel().onchange = onChange;
         painel().onsubmit = onSubmit;
         painel().onclick = onClick;
+        campo('painelHistorico').onclose = () => { historico = null; };
         limparForm();
     }
     function atualizarCadastros() {
@@ -267,11 +302,28 @@
         campo('totais').textContent = pronto ? `${lista.length} lançamento(s) · Total ${brl(totals[0])} · Adiantamentos ${brl(totals[1])} · Pagamentos finais ${brl(totals[2])} · A pagar ${brl(totals[3])} · Pago a maior ${brl(totals[4])}` : '';
         campo('lista').innerHTML = lista.length ? lista.map(item => {
             const attrs = `data-dt-id="${esc(item.r.id)}"`;
-            return `<tr>${linha(item).map(c => `<td>${esc(c)}</td>`).join('')}<td><div class="d-flex flex-wrap gap-1">${botao('Pagamentos','pagamentos','outline-primary btn-sm',attrs)}${botao('Editar','editar','outline-secondary btn-sm',attrs)}${botao('Excluir','excluir','outline-danger btn-sm',attrs + ' data-dt-gravar')}</div></td></tr>`;
+            const olho = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+            return `<tr>${linha(item).map(c => `<td>${esc(c)}</td>`).join('')}<td><div class="d-flex flex-wrap gap-1">${botao(olho,'verHistorico','outline-secondary btn-sm',attrs + ' aria-label="Ver histórico de pagamentos" title="Ver histórico de pagamentos" aria-haspopup="dialog"')}${botao('Pagamentos','pagamentos','outline-primary btn-sm',attrs)}${botao('Editar','editar','outline-secondary btn-sm',attrs)}${botao('Excluir','excluir','outline-danger btn-sm',attrs + ' data-dt-gravar')}</div></td></tr>`;
         }).join('') : `<tr><td colspan="12" class="text-muted">${pronto ? 'Nenhum lançamento encontrado.' : 'Lançamentos indisponíveis.'}</td></tr>`;
+        renderHistorico();
         renderPagamento();
         painel().querySelectorAll('[data-dt-gravar]').forEach(b => { b.disabled = !podeGravar(); });
         painel().querySelectorAll('[data-dt-acao="pdf"], [data-dt-acao="excel"]').forEach(b => { b.disabled = !lista.length; });
+    }
+    function renderHistorico() {
+        const dialogo = campo('painelHistorico');
+        if (!dialogo?.open) return;
+        const r = pronto && dados.registros.find(r => r.id === historico);
+        if (!r) { dialogo.close(); return; }
+        campo('historicoConsulta').innerHTML = linhasHistorico(r.pagamentos).map(p =>
+            `<li class="list-group-item">${esc(dataBR(p.data))} — ${p.tipo} — ${brl(p.valor)}</li>`
+        ).join('') || '<li class="list-group-item text-muted">Nenhum pagamento registrado</li>';
+    }
+    function abrirHistorico(r) {
+        const dialogo = campo('painelHistorico');
+        historico = r.id;
+        if (!dialogo.open) dialogo.showModal();
+        renderHistorico();
     }
     function renderPagamento() {
         const r = pronto && dados.registros.find(r => r.id === pagamento);
@@ -370,8 +422,10 @@
         const a = b.dataset.dtAcao, r = dados.registros.find(r => r.id === (b.dataset.dtId || pagamento));
         if (a === 'cancelar') { limparForm(); aviso(''); }
         else if (a === 'fecharPagamento') { pagamento = null; renderPagamento(); }
+        else if (a === 'fecharHistorico') campo('painelHistorico').close();
         else if (a === 'excel' || a === 'pdf') exportar(a);
         else if (r && pronto) {
+            if (a === 'verHistorico') abrirHistorico(r);
             if (a === 'editar') editar(r);
             if (a === 'pagamentos') {
                 pagamento = r.id;
@@ -431,16 +485,21 @@
         dados = {registros:[], padrao:0};
         pronto = ocupado = false;
         erroLeitura = '';
-        edicao = pagamento = null;
+        edicao = pagamento = historico = null;
+        campo('painelHistorico')?.close();
         if (painel()) painel().replaceChildren();
     });
     root.setInterval(() => {
-        if (painel()?.hidden !== false || !permitido() || !campo('form')) return;
         const diaAtual = hojeLocal();
         if (diaAtual === ultimoDia) return;
         ultimoDia = diaAtual;
-        previa();
-        render();
+        if (painel()?.hidden === false && permitido() && campo('form')) { previa(); render(); }
+        if (pronto) atualizarGestao();
     }, 30000);
-    root.FMDiariasTerceiros = {abrir};
+    function custos() {
+        if (!podeLerCustos() || auth.currentUser.uid !== uid) return [];
+        if (!erroLeitura) escutar();
+        return pronto ? custosEncerrados(dados.registros) : [];
+    }
+    root.FMDiariasTerceiros = {abrir, custos};
 })(typeof window === 'undefined' ? globalThis : window);
