@@ -21,7 +21,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
-    <link rel="stylesheet" href="./pro-ui.css?v=20261208-mobilidade-confirmacao">
+    <link rel="stylesheet" href="./pro-ui.css?v=20261208-diarias-terceiros">
 <link rel="stylesheet" href="./estoque-pro.css?v=3">
     <link rel="stylesheet" href="./relatorios-ui.css?v=20261202-botoes-padrao">
     <link rel="stylesheet" href="./fretes-terceiros.css?v=4-alinhamento-rolagem">
@@ -500,6 +500,7 @@ Criar Conta
         <button type="button" id="diAbaPlantao" class="btn btn-outline-primary" aria-pressed="false" onclick="FMPlantao.aba('plantao')">Plantão / Sobre Aviso</button>
         <button type="button" id="diAbaFeriados" class="btn btn-outline-primary" aria-pressed="false" onclick="FMPlantao.aba('feriados')">Feriados</button>
         <button type="button" id="diAbaMobilidade" class="btn btn-outline-primary" aria-pressed="false" onclick="FMPlantao.aba('mobilidade')">Mobilidade</button>
+        <button type="button" id="diAbaTerceiros" class="btn btn-outline-primary" aria-pressed="false" aria-controls="diTerceirosConteudo" onclick="FMPlantao.aba('terceiros')">Diárias Mot. Terceiro</button>
     </nav>
     <div id="diMobilidadeConteudo" hidden></div>
     <div id="diPlantaoConteudo" hidden></div>
@@ -715,6 +716,7 @@ Criar Conta
 
     </div>
     </div><!-- diViagemConteudo -->
+    <section id="diTerceirosConteudo" aria-labelledby="diAbaTerceiros" hidden></section>
 </div>
 
 <div id="terceiros" class="hidden">
@@ -5730,6 +5732,7 @@ function escutarDados(modulo){
             if(typeof marcarRegistrosCarregados === "function") marcarRegistrosCarregados(db[modulo]);
             if(['plantoes', 'motoristas', 'veiculos'].includes(modulo) && window.FMPlantao && window.fmModuloVisivel('diarias')) window.FMPlantao.render();
             if(modulo === 'motoristas' && window.fmModuloVisivel('diarias')) window.FMMobilidade?.render();
+            if(['motoristas', 'veiculos'].includes(modulo) && window.fmModuloVisivel('diarias') && document.getElementById('diTerceirosConteudo')?.hidden === false) window.FMDiariasTerceiros?.abrir();
             if((modulo === 'tiposManutencao' || modulo === 'manutencoes') && window.FMManutencaoTipos) window.FMManutencaoTipos.preencher();
             if(modulo === 'veiculos' && typeof window.fmSincronizarKmVeiculo === 'function') window.fmSincronizarKmVeiculo();
             if(modulo === 'veiculos' && window.fmModuloVisivel('seguros')) window.FMSegurosFrota?.atualizarPlacas();
@@ -7491,7 +7494,8 @@ function fmNormalizarBackup(conteudo){
     else if(conteudo.dados && typeof conteudo.dados === "object" && !Array.isArray(conteudo.dados)) conteudo = conteudo.dados;
     var limpo = {};
     Object.keys(conteudo).forEach(function(mod){
-        if(Array.isArray(conteudo[mod])) limpo[mod] = conteudo[mod];
+        // O documento de Diárias Mot. Terceiro tem configuração e histórico vinculados.
+        if(mod !== 'diariasTerceiros' && Array.isArray(conteudo[mod])) limpo[mod] = conteudo[mod];
     });
     return Object.keys(limpo).length ? limpo : null;
 }
@@ -7805,7 +7809,7 @@ function fmZerarBanco(){
         var fila = Promise.resolve();
         docs.forEach(function(mod){
             fila = fila.then(function(){
-                var payload = { dados: [], atualizadoEm: new Date().toISOString() };
+                var payload = { dados: mod === 'diariasTerceiros' ? { registros: [], padrao: 0 } : [], atualizadoEm: new Date().toISOString() };
                 if(mod === "fretes") payload.excluidos = [];
                 var envio = mod === 'custos' ? window.FMCustosBanco.salvar(dbCloud, payload, null) : fmGravarModulo(mod, payload);
                 return envio.catch(function(e){ erros.push(mod + ": " + ((e && (e.code || e.message)) || "erro")); });
@@ -10263,9 +10267,10 @@ style="width:100%; height:400px; border:none;">
 <script src="./combustivel-foto.js?v=3-conferencia-ano-cupom"></script>
 <link rel="stylesheet" href="./combustivel-precos.css?v=1">
 <script src="./combustivel-precos.js?v=1"></script>
-<script src="./diarias-plantao.js?v=20261208-mobilidade"></script>
+<script src="./diarias-plantao.js?v=20261208-mobilidade-terceiros"></script>
 <script src="./diarias-mobilidade-exportacao.js?v=1"></script>
 <script src="./diarias-mobilidade.js?v=7-exportacao"></script>
+<script src="./diarias-terceiros.js?v=1"></script>
 <script src="./placas-layout.js?v=1"></script>
 
 <style>

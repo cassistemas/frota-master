@@ -905,6 +905,10 @@ td.fm-acoes-celula :is(.cus-history-actions, .fixos-actions) {
 #diMobilidadeConteudo #mb_confirmacao::backdrop { background: rgba(15, 23, 42, .65); }
 #diMobilidadeConteudo #mb_aviso_lista:empty { display: none; }
 
+#diTerceirosConteudo[hidden],
+#diTerceirosConteudo [hidden] { display: none !important; }
+#diTerceirosConteudo :is(h4, h5, summary, .form-label, .btn, .table > thead > tr > th) { text-transform: none; }
+#diTerceirosConteudo .table > :is(thead, tbody) > tr > :is(th, td):not(:first-child) { white-space: nowrap; }
 
 .fm-status-rapido.fm-status-cor-ok { color: var(--status-ok-text) !important; border-color: var(--status-ok-border) !important; background-color: var(--status-ok-bg) !important; }
 .fm-status-rapido.fm-status-cor-alerta { color: var(--status-alert-text) !important; border-color: var(--status-alert-border) !important; background-color: var(--status-alert-bg) !important; }

@@ -305,12 +305,15 @@
       guardarRascunho(); abaAtual = nome; restaurarRascunho();
     } else configurarAba();
     var mobilidade = nome === 'mobilidade', painelMobilidade = el('diMobilidadeConteudo');
+    var terceiros = nome === 'terceiros', painelTerceiros = el('diTerceirosConteudo');
     el('diPlantaoConteudo').hidden = !registros;
-    el('diViagemConteudo').hidden = registros || mobilidade;
+    el('diViagemConteudo').hidden = registros || mobilidade || terceiros;
     if (painelMobilidade) painelMobilidade.hidden = !mobilidade;
-    [['diAbaViagem',!registros && !mobilidade],['diAbaPlantao',nome === 'plantao'],['diAbaFeriados',nome === 'feriados'],['diAbaMobilidade',mobilidade]].forEach(function (x) { var b = el(x[0]); if (!b) return; b.className = 'btn ' + (x[1] ? 'btn-primary' : 'btn-outline-primary'); b.setAttribute('aria-pressed', String(x[1])); });
+    if (painelTerceiros) painelTerceiros.hidden = !terceiros;
+    [['diAbaViagem',!registros && !mobilidade && !terceiros],['diAbaPlantao',nome === 'plantao'],['diAbaFeriados',nome === 'feriados'],['diAbaMobilidade',mobilidade],['diAbaTerceiros',terceiros]].forEach(function (x) { var b = el(x[0]); if (!b) return; b.className = 'btn ' + (x[1] ? 'btn-primary' : 'btn-outline-primary'); b.setAttribute('aria-pressed', String(x[1])); });
     if (registros) render();
     if (mobilidade && root.FMMobilidade) root.FMMobilidade.abrir();
+    if (terceiros && root.FMDiariasTerceiros) root.FMDiariasTerceiros.abrir();
   };
   root.addEventListener('fm:registros-excluidos', render);
 })(typeof window !== 'undefined' ? window : globalThis);
