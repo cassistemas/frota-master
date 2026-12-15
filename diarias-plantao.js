@@ -189,8 +189,11 @@
   function filtros() {
     return {motorista:el('pa_fMotorista').value, tipo:el('pa_fTipo').value, status:el('pa_fStatus').value, ini:el('pa_fIni').value, fim:el('pa_fFim').value};
   }
-  function dados() {
-    return filtrar(lista().filter(function (r) { return daAba(r, abaAtual); }), filtros()).slice().sort(function (a,b) { return String(b.data).localeCompare(String(a.data)) || String(a.motorista).localeCompare(String(b.motorista), 'pt-BR'); });
+  function dados(porData) {
+    var registros = filtrar(lista().filter(function (r) { return daAba(r, abaAtual); }), filtros());
+    // Na tela de Plantão / Sobreaviso, mantenha a ordem da lista salva.
+    if (abaAtual === 'plantao' && !porData) return registros;
+    return registros.sort(function (a,b) { return String(b.data).localeCompare(String(a.data)) || String(a.motorista).localeCompare(String(b.motorista), 'pt-BR'); });
   }
   function dataBR(v) { return String(v || '').split('-').reverse().join('/'); }
   function render() {
@@ -258,7 +261,13 @@
     if (mensagem) { aviso(mensagem); return; }
     var anterior = indice >= 0 ? lista()[indice] : null;
     r = root.fmPrepararRegistro('plantoes', Object.assign({}, anterior || {}, r), anterior);
-    if (indice < 0) db.plantoes.push(r); else db.plantoes[indice] = r;
+    if (indice < 0) {
+      db.plantoes.push(r);
+      if (abaAtual === 'plantao') {
+        var registros = dados();
+        if (registros.indexOf(r) >= 0) pagina = Math.ceil(registros.length / 15);
+      }
+    } else db.plantoes[indice] = r;
     ocupado = true; render(); aviso('Salvando no banco…');
     var ok = false;
     try { ok = await salvarNuvem(['plantoes']); }
@@ -275,7 +284,7 @@
     if (a === 'anterior' || a === 'proxima') { pagina += a === 'anterior' ? -1 : 1; render(); return; }
     if (a === 'limpar') { ['fMotorista','fTipo','fStatus','fIni','fFim'].forEach(function (k) { el('pa_' + k).value = ''; }); pagina = 1; render(); return; }
     if (a === 'exportar') {
-      var registros = dados();
+      var registros = dados(true);
       if (!registros.length) { aviso('Nenhum lançamento para exportar com estes filtros.'); return; }
       if (!root.XLSX) { aviso('Exportação indisponível: aguarde o carregamento do Excel.'); return; }
       var linhas = registros.map(function (r) { return {'Motorista':r.motorista,'Data':dataBR(r.data),'Tipo':r.tipo,'Ocasião':r.ocasiao,'Feriado':r.ocasiao === 'Feriado' ? nomeFeriado(r) : '', 'Horário inicial':r.inicio,'Horário final':r.fim,'Término no dia seguinte':r.inicio && r.fim < r.inicio ? 'Sim' : 'Não','Veículo':r.veiculo,'Valor (R$)':r.valorCentavos / 100,'Situação':r.status,'Observações':r.obs}; });

@@ -86,6 +86,42 @@ test('salva motorista selecionado sem valor e confirma apenas a coleção de pla
   assert.equal(a.elementos.pa_salvar.disabled, false);
 });
 
+test('plantões já cadastrados mantêm a ordem de inclusão e o novo retroativo abre a última página', async () => {
+  const a = ambiente();
+  const dados = a.contexto.db.plantoes;
+  for (let i = 0; i < 30; i++) {
+    dados.push({_rid:'antigo-' + i, motorista:a.elementos.pa_motorista.value,
+      data:i % 2 ? '2026-12-05' : '2026-12-12', tipo:'Sobreaviso', ocasiao:'Sábado',
+      valorCentavos:0, status:'Pendente'});
+  }
+  a.contexto.FMPlantao.render();
+  const idsNaPagina = () => Array.from(a.elementos.pa_lista.innerHTML.matchAll(/data-pa="editar" data-id="([^"]+)"/g), m => m[1]);
+  assert.deepEqual(idsNaPagina(), dados.slice(0, 15).map(r => r._rid));
+
+  a.mudarCampo('fIni', '2026-12-01');
+  await a.salvar();
+  assert.equal(dados.length, 31);
+  assert.match(a.elementos.pa_paginas.innerHTML, /Página 1 de 2 · 30 registro/);
+  assert.deepEqual(idsNaPagina(), dados.slice(0, 15).map(r => r._rid));
+
+  a.mudarCampo('fIni', '');
+  await a.acao({pa:'editar', id:dados[0]._rid});
+  a.mudarCampo('data', '2026-12-19');
+  await a.salvar();
+  assert.deepEqual(idsNaPagina(), dados.slice(0, 15).map(r => r._rid));
+  assert.equal(idsNaPagina()[0], 'antigo-0');
+
+  // A próxima inclusão retroativa deve aparecer sozinha na terceira página.
+  dados.splice(30, 1);
+  Object.entries({motorista:dados[0].motorista, data:'2026-11-14', tipo:'Sobreaviso', ocasiao:'Sábado'}).forEach(([campo, valor]) => {
+    a.elementos['pa_' + campo].value = valor;
+  });
+  await a.salvar();
+  assert.match(a.elementos.pa_paginas.innerHTML, /Página 3 de 3 · 31 registro/);
+  assert.deepEqual(idsNaPagina(), [dados[30]._rid]);
+  assert.equal(dados[30].data, '2026-11-14');
+});
+
 test('resolve espaços e maiúsculas sem perder o nome original do cadastro', async () => {
   const nome = ' BRUNO  PIRES GOMES ';
   const a = ambiente({nome});
