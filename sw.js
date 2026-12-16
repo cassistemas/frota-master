@@ -36,42 +36,6 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-self.addEventListener('push', (event) => {
-  let dados;
-  try { dados = event.data && event.data.json(); } catch (e) { return; }
-  if (!dados || !['reserva-criada', 'reserva-teste'].includes(dados.tipo) ||
-      typeof dados.id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(dados.id)) return;
-  const teste = dados.tipo === 'reserva-teste';
-  event.waitUntil(self.registration.showNotification(
-    teste ? 'Frota Master — teste de notificações' : 'Nova solicitação de saída de veículo', {
-      body: teste ? 'Este aparelho recebe notificações do Frota Master.' : 'Abra o Frota Master para consultar a solicitação.',
-      tag: dados.tipo + ':' + dados.id,
-      renotify: false,
-      icon: new URL('./icon-192.png', self.registration.scope).href,
-      data: { modulo: 'saidaVeiculos' }
-    }
-  ));
-});
-
-self.addEventListener('notificationclick', (event) => {
-  if (!event.notification.data || event.notification.data.modulo !== 'saidaVeiculos') return;
-  event.notification.close();
-  const destino = new URL('./#saidaVeiculos', self.registration.scope);
-  event.waitUntil((async () => {
-    const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const app = janelas.find((client) => {
-      const url = new URL(client.url);
-      return url.origin === destino.origin && (url.pathname === destino.pathname || url.pathname === destino.pathname + 'index.html');
-    });
-    if (app) {
-      await app.focus();
-      app.postMessage({ tipo: 'fm:abrir-saida-veiculos' });
-    } else {
-      await self.clients.openWindow(destino.href);
-    }
-  })());
-});
-
 function ehDados(url) {
   return /firebase|firestore|googleapis|gstatic|google\.com|identitytoolkit|securetoken/i.test(url.href);
 }

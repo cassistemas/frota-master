@@ -42,7 +42,6 @@
       (ehAdmin() ? '<input id="fmReservaZap" class="form-control form-control-sm" style="width:190px" placeholder="WhatsApp do aviso" value="' + esc(zap) + '"><button type="button" class="btn btn-sm btn-outline-success" data-acao="zap">Salvar WhatsApp</button>' : '') +
       '</div></div>' +
       '<div style="font-size:12px;color:#6c757d;margin:4px 0 8px">Página de reserva: <a href="' + esc(link) + '" target="_blank" rel="noopener">' + esc(link) + '</a></div>' +
-      (ehAdmin() && window.FMAvisos ? '<div class="mb-2 d-flex flex-wrap gap-2 align-items-center"><button type="button" class="btn btn-sm btn-outline-primary" data-acao="testar-avisos">Ativar e testar notificações</button><button type="button" class="btn btn-sm btn-outline-secondary" data-acao="desativar-avisos" hidden>Desativar neste aparelho</button><span class="small text-muted" role="status" data-status-avisos></span></div>' : '') +
       (pend.length ? '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Solicitante</th><th>Veículo</th><th>Saída</th><th>Chegada</th><th>Destino / motivo</th><th></th></tr></thead><tbody>' +
         pend.map(function (s) {
           return '<tr data-reserva-pendente="' + esc(s.id) + '"><td>' + esc(s.solicitante) + '</td><td><b>' + esc(s.placa) + '</b></td><td>' + r.dataBR(s.dataSaida) + ' ' + esc(s.horaSaida) + '</td><td>' + r.dataBR(s.dataChegada) + ' ' + esc(s.horaChegada) + '</td><td>' + esc(s.destino) + (s.motivo ? '<br><small class="text-muted">' + esc(s.motivo) + '</small>' : '') + '</td>' +
@@ -57,20 +56,7 @@
             (editandoDev === s.id ? linhaEdicao(s) : '');
         }).join("") + '</tbody></table></div>' : '') +
       (ehAdmin() && !zap ? '<div class="alert alert-warning py-1 px-2 mt-2 mb-0" style="font-size:13px">Cadastre o seu WhatsApp acima para os motoristas poderem avisar você.</div>' : '');
-    atualizarAvisos();
   }
-
-  function atualizarAvisos() {
-    var p = document.getElementById("fmReservasPainel"), avisos = window.FMAvisos, push = window.FMReservasPush;
-    if (!p || !p.querySelector || !avisos || !ehAdmin()) return;
-    var status = p.querySelector("[data-status-avisos]");
-    if (!status) return;
-    status.textContent = avisos.status();
-    var ativar = p.querySelector('[data-acao="testar-avisos"]'), desativar = p.querySelector('[data-acao="desativar-avisos"]');
-    ativar.disabled = desativar.disabled = !!(push && push.ocupado());
-    desativar.hidden = !(push && push.podeDesativar());
-  }
-  document.addEventListener("fm:reservas-push", atualizarAvisos);
 
   var CAMPOS_DEV = [["numeroReserva", "Nº da reserva", "text"], ["dataSaidaReal", "Data saída real", "date"], ["horaSaidaReal", "Hora saída", "time"], ["dataDevolucao", "Data devolução", "date"], ["horaDevolucao", "Hora devolução", "time"], ["kmFinal", "KM final", "number"], ["enderecoDevolucao", "Endereço da devolução", "text"]];
   function linhaEdicao(s) {
@@ -215,12 +201,6 @@
     if (!b) return;
     var a = b.getAttribute("data-acao"), id = b.getAttribute("data-id");
     if (salvandoDev && (a === "devolucao" || /-dev$/.test(a))) return;
-    if (a === "testar-avisos" || a === "desativar-avisos") {
-      if (!ehAdmin() || !logado()) return;
-      if (a === "testar-avisos" && window.FMAvisos) window.FMAvisos.testar().then(atualizarAvisos);
-      if (a === "desativar-avisos" && window.FMReservasPush) window.FMReservasPush.desativar();
-      return;
-    }
     if (a === "aprovar") aprovar(id);
     else if (a === "devolucao") { if (editandoDev !== id) confirmarDevolucao(id); }
     else if (a === "recusar") recusar(b.getAttribute("data-id"));
@@ -249,51 +229,15 @@
     var fs = cloud();
     if (!fs || !logado() || !document.getElementById("saidaVeiculos") || !R()) return false;
     if (escuta) return true;
-    escuta = fs.collection(COL).onSnapshot({ includeMetadataChanges: true }, function (snap) {
-      var l = []; snap.forEach(function (d) { if (d.id === "_config") { zap = (d.data() || {}).whatsapp || ""; return; } l.push(Object.assign({}, d.data(), { id: d.id })); });
-      lista = l;
-      if (snap.docChanges == null || snap.docChanges().length || !document.getElementById("fmReservasPainel")) render();
-      if (window.FMAvisos && ehAdmin() && !(snap.metadata && (snap.metadata.fromCache || snap.metadata.hasPendingWrites))) window.FMAvisos.admin(l);
+    escuta = fs.collection(COL).onSnapshot(function (snap) {
+      var l = []; snap.forEach(function (d) { if (d.id === "_config") { zap = (d.data() || {}).whatsapp || ""; return; } l.push(Object.assign({ id: d.id }, d.data())); });
+      lista = l; render(); if (window.FMAvisos && ehAdmin()) window.FMAvisos.admin(l);
     }, function () { var p = painel(); if (p) p.innerHTML = '<div class="text-muted" style="font-size:13px">Não foi possível carregar as solicitações de reserva.</div>'; });
     render();
     return true;
   }
-  var uidEscuta = "";
-  var abrirPorAviso = location.hash === "#saidaVeiculos";
-  function abrirSaidaPorAviso() {
-    if (!abrirPorAviso || !logado() || !ehAdmin()) return;
-    var link = document.querySelector('#sistema a[data-module="saidaVeiculos"]');
-    if (!link || !link.getClientRects().length || link.dataset.bloqueado === "1") return;
-    abrirPorAviso = false;
-    if (location.hash === "#saidaVeiculos") history.replaceState(history.state, "", location.pathname + location.search);
-    link.click();
-  }
-  if (typeof navigator !== 'undefined' && navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (ev) {
-    if (ev.data && ev.data.tipo === 'fm:abrir-saida-veiculos') { abrirPorAviso = true; abrirSaidaPorAviso(); }
-  });
-  var eraAdmin = false;
   setInterval(function () {
-    var uid = logado() ? auth.currentUser.uid : "", admin = !!uid && ehAdmin();
-    var push = window.FMReservasPush, saiu = !!uidEscuta && !uid;
-    if (uid !== uidEscuta || admin !== eraAdmin) {
-      if (push) push.verificarConta(uid, saiu);
-      if (uid && uid === uidEscuta && escuta) {
-        if (window.FMAvisos) window.FMAvisos.limpar();
-        try { escuta(); } catch (e) {} escuta = null;
-      }
-      eraAdmin = admin;
-    }
-    if (uid !== uidEscuta) {
-      if (escuta) { try { escuta(); } catch (e) {} escuta = null; }
-      if (window.FMAvisos) window.FMAvisos.limpar();
-      lista = []; zap = ""; editandoDev = "";
-      uidEscuta = uid;
-      if (!uid) { var p = document.getElementById("fmReservasPainel"); if (p) p.remove(); }
-    }
-    if (uid) {
-      iniciar();
-      atualizarAvisos();
-    }
-    abrirSaidaPorAviso();
+    if (!logado() && escuta) { try { escuta(); } catch (e) {} escuta = null; lista = []; var p = document.getElementById("fmReservasPainel"); if (p) p.remove(); }
+    else iniciar();
   }, 1500);
 })();

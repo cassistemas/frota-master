@@ -5,19 +5,10 @@
   "use strict";
   var visto = { reserva: null, admin: null };
   var ctx = null;
-  function liberarSom() {
+  function som() {
     try {
       ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
-      if (ctx.state === "running") return Promise.resolve(true);
-      return Promise.race([
-        Promise.resolve(ctx.resume()).then(function () { return ctx.state === "running"; }, function () { return false; }),
-        new Promise(function (resolve) { setTimeout(function () { resolve(false); }, 1500); })
-      ]);
-    } catch (e) { return Promise.resolve(false); }
-  }
-  function som() {
-    if (!ctx || ctx.state !== "running") return false;
-    try {
+      if (ctx.state === "suspended") ctx.resume();
       [0, 0.22].forEach(function (t, i) {
         var o = ctx.createOscillator(), g = ctx.createGain();
         o.frequency.value = i ? 1046 : 784; o.type = "sine";
@@ -26,20 +17,14 @@
         g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.35);
         o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.4);
       });
-      return true;
-    } catch (e) { return false; }
-  }
-  // Uma tentativa automática após gesto; o teste explícito pode tentar novamente.
-  document.addEventListener("click", function lib(ev) {
-    if (!ev.isTrusted || (ev.target && ev.target.closest && ev.target.closest('[data-acao="testar-avisos"]'))) return;
-    document.removeEventListener("click", lib, true);
-    liberarSom();
-    // Mantém as notificações do solicitante na página separada de reservas.
-    try {
-      if (!document.getElementById("saidaVeiculos") && "Notification" in window && Notification.permission === "default" && window.top === window.self) {
-        Promise.resolve(Notification.requestPermission()).catch(function () {});
-      }
     } catch (e) {}
+    try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {}
+  }
+  // Libera som e pede permissão no primeiro toque (navegadores exigem gesto).
+  document.addEventListener("click", function lib() {
+    document.removeEventListener("click", lib, true);
+    try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); ctx.resume(); } catch (e) {}
+    try { if ("Notification" in window && Notification.permission === "default" && window.top === window.self) Notification.requestPermission(); } catch (e) {}
   }, true);
 
   function faixa(titulo, texto, cor) {
@@ -52,24 +37,10 @@
     document.body.appendChild(d);
     setTimeout(function () { if (d.parentNode) d.remove(); }, 15000);
   }
-  function vibrar() { try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {} }
-  function status() {
-    var audio = ctx && ctx.state === "running" ? "Som na página liberado." : "O som da página ainda não foi testado.";
-    return audio + (window.FMReservasPush ? " " + window.FMReservasPush.status() : "");
-  }
-  async function testar() {
-    var push = window.FMReservasPush, audio = liberarSom();
-    // A permissão de push deve ser solicitada no mesmo gesto do botão.
-    var remoto = push ? push.ativar() : Promise.resolve(false);
-    var pronto = await audio;
-    faixa("Teste de notificações", pronto ? "Som na página liberado. O teste do aparelho é exibido separadamente quando ativado." : "Não consegui liberar o som na página. Confira as permissões de áudio e o volume do aparelho.", pronto ? "#198754" : "#6c757d");
-    if (!await remoto && pronto) som();
-  }
-  function avisar(titulo, texto, cor, apenasFaixa) {
-    faixa(titulo, texto, cor);
-    if (!apenasFaixa) { som(); vibrar(); }
+  function avisar(titulo, texto, cor) {
+    som(); faixa(titulo, texto, cor);
     try {
-      if (!apenasFaixa && "Notification" in window && Notification.permission === "granted") {
+      if ("Notification" in window && Notification.permission === "granted") {
         var n = new Notification(titulo, { body: texto, icon: "./icon-192.png", tag: titulo + texto });
         n.onclick = function () { window.focus(); n.close(); };
       }
@@ -89,7 +60,6 @@
   }
 
   window.FMAvisos = {
-    status: status, testar: testar,
     // Lista das solicitações do próprio usuário.
     reserva: function (minhas) {
       var antes = visto.reserva; visto.reserva = mapa(minhas);
@@ -108,7 +78,7 @@
       lista.forEach(function (s) {
         avisarPedidos(s, antes[s.id], true);
         if (antes[s.id] && antes[s.id].status === s.status) return;
-        if (s.status === "Pendente" && !antes[s.id]) avisar("Nova solicitação de reserva", (s.solicitante || "") + " · " + s.placa + " · " + (s.destino || ""), "#0d6efd", !!(window.FMReservasPush && window.FMReservasPush.ativo()));
+        if (s.status === "Pendente") avisar("Nova solicitação de reserva", (s.solicitante || "") + " · " + s.placa + " · " + (s.destino || ""), "#0d6efd");
         else if (s.status === "Cancelada" && antes[s.id] && antes[s.id].status === "Aprovada") avisar("Cancelamento aprovado", (s.solicitante || "") + " · " + s.placa + (s.numeroReserva ? " · Nº " + s.numeroReserva : ""), "#6c757d");
         else if (s.status === "Devolução informada") avisar("Devolução informada", (s.solicitante || "") + " · " + s.placa, "#0dcaf0");
       });
