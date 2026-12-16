@@ -180,7 +180,7 @@ test('duas sessões mostram a devolução corrigida antes da confirmação, sem 
 
   const base = {saidaVeiculos:[saida()], veiculos:[]};
   const admin = vm.createContext({window:{FMReservasRegras:R}, db:base,
-    dbCloud:{...banco, collection: () => ({doc: () => ref, onSnapshot: cb => { escutaAdmin = cb; return () => {}; }})},
+    dbCloud:{...banco, collection: () => ({doc: () => ref, onSnapshot: (opcoes, cb) => { assert.equal(opcoes.includeMetadataChanges, true); escutaAdmin = cb; return () => {}; }})},
     auth:{currentUser:{uid:'admin'}}, usuarioLogado:{tipo:'admin'}, location:{href:'https://frota.test/index.html'},
     document:{getElementById: id => id === 'fmReservasPainel' || id === 'saidaVeiculos' ? painel : (campos[id] ||= {value:''}),
       addEventListener: (_tipo, cb) => { clickAdmin = cb; }},

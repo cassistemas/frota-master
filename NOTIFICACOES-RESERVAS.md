@@ -1,0 +1,17 @@
+# Notificações de saída de veículos
+
+O botão **Ativar e testar notificações** fica em **Saída de Veículos → Solicitações de reserva pendentes**, para administradores. Sem o Firebase configurado, o botão ainda permite testar o som da página aberta; o status explica quando o envio com o app fechado não foi ativado. No iPhone/iPad, use o app adicionado à Tela de Início. No preview incorporado, abra o site em uma aba própria para autorizar o push. O toque da notificação é controlado pelo aparelho.
+
+## Publicação no Firebase (não é feita pelo Lovable)
+
+1. Use o projeto Firebase que já grava `reservasVeiculos`, com Cloud Functions de 2ª geração, plano Blaze e Firestore. Antes de publicar, teste nas regras atuais do Firestore que nenhum cliente, inclusive um administrador, pode ler ou escrever `reservasPushDispositivos/{id}` nem `reservasPushEnvios/{id}`. Essas duas coleções são privadas e usadas exclusivamente pelo Admin SDK. Em regras com permissões amplas (`match /{document=**}`, por exemplo), restrinja o `allow` amplo: uma regra específica negando acesso não sobrepõe outra regra que o conceda. Verifique também que usuários não podem conceder a si mesmos `tipo: admin` em `usuarios/{uid}`. Não publique até essas verificações passarem; mantenha as permissões das coleções de reservas existentes.
+2. Gere um par VAPID estável com `npx web-push generate-vapid-keys`. Na pasta `firebase-reservas`, defina `RESERVAS_VAPID_PUBLIC` e `RESERVAS_VAPID_SUBJECT` no `.env.<ID_DO_PROJETO>` (use um contato real, no formato `mailto:`); não coloque a chave privada no arquivo nem no Git. A partir da raiz, rode `firebase functions:secrets:set RESERVAS_VAPID_PRIVATE --project <ID_DO_PROJETO> --config firebase.push.json` e cole a chave privada quando solicitado. A troca do par exige reativar as inscrições.
+3. Da raiz, rode `firebase deploy --only functions:reservas-push --config firebase.push.json --project <ID_DO_PROJETO>`. Essa configuração separa o deploy das funções já existentes. O endereço é derivado do projeto do Firebase no navegador e usa a região `us-central1`. Configure uma política de TTL no Firestore para o campo `expiraEm` da coleção `reservasPushEnvios` (limpeza dos recibos de deduplicação após 24 horas).
+4. Em HTTPS, entre com a conta administradora e clique em **Ativar e testar notificações** em cada aparelho. Confirme que a notificação de teste chegou, não só que o envio foi aceito. O teste usa a mesma entrega Web Push que os pedidos reais.
+
+## Validação após publicar
+
+- Com uma conta solicitante separada, envie uma nova reserva pelo `reserva.html`. Com o app aberto, confira a faixa e apenas um aviso sonoro. Feche a aba ou bloqueie a tela e envie outro pedido: deve chegar uma notificação do aparelho. Toque nela para abrir **Saída de Veículos** após o login.
+- Abrir o painel com pedidos já pendentes, editar uma reserva ou tentar reaprová-la não deve disparar outro push. O gatilho envia somente quando um documento de solicitação pendente é criado. O texto na tela bloqueada não inclui dados da reserva.
+- Negue a permissão: a faixa no app continua funcionando. Use **Desativar neste aparelho** e confirme que novos pedidos não geram push para ele. Teste também com conta não administradora, que não deve poder ativar o envio.
+- Modo silencioso, Não Perturbe, permissões do navegador e encerramento forçado podem impedir som ou entrega. Fechar a aba não é o mesmo que forçar o navegador a encerrar.
