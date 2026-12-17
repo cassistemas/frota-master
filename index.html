@@ -1601,7 +1601,7 @@ onclick="exportarExcel('saidaVeiculos')">
     <input id="muobs" class="form-control" placeholder="Observações (ex: motorista contestou, radar escondido, etc)">
 </div>
                 <div class="col-md-12 text-end">
-                    <button id="btn_cancel_multas" class="btn btn-outline-secondary btn-cancelar" onclick="limparForm('multas',['muveiculo','mumotorista','muinfracao','muait','murenainf','mudata','muvenc','muvalor','mustatus','muindicacao','mucobrarmotorista','muobs'],'mu_idx')">Cancelar</button>
+                    <button id="btn_cancel_multas" class="btn btn-primary btn-cancelar" onclick="limparForm('multas',['muveiculo','mumotorista','muinfracao','muait','murenainf','mudata','muvenc','muvalor','mustatus','muindicacao','mucobrarmotorista','muobs'],'mu_idx')">Cancelar</button>
                     <button class="btn btn-danger" onclick="salvarMulta()">
                     Salvar Multa
                     </button>
@@ -3780,7 +3780,7 @@ function formatarDataBR(data){
 
 <script src="./manutencao-tipos.js?v=20261009-gerenciar"></script>
 <script src="./veiculos.js?v=3-ficha-na-placa"></script>
-<script src="./paginacao.js?v=20261208-ultima-pagina-saidas"></script>
+<script src="./paginacao.js?v=20261208-ultima-pagina-multas"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>

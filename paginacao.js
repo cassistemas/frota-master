@@ -21,6 +21,8 @@ const PAGINACAO = {
     paginas: {},
 };
 
+let paginaInicialMultasDefinida = false;
+
 function obterPagina(modulo){
 
     const total = db[modulo]?.length || 0;
@@ -1494,6 +1496,12 @@ if(modulo==="saidaVeiculos"){
     }
 
     const filtrados = getMultasFiltradas();
+
+    // Mantém a lista no fim até a primeira leitura confirmada na tela de Multas.
+    if (!paginaInicialMultasDefinida && window.fmModuloVisivel('multas')) {
+        PAGINACAO.paginas.multas = Math.max(1, Math.ceil(filtrados.length / PAGINACAO.itensPorPagina));
+        paginaInicialMultasDefinida = window.fmModuloCarregado('multas');
+    }
 
 // TOTAL DE MULTAS
 document.getElementById('quantidadeMultas').innerText =

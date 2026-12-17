@@ -47,6 +47,60 @@ test('scripts e blocos inline mantêm sintaxe válida', () => {
     if (m[1].trim()) new vm.Script(m[1]);
   }
 });
+function ambientePaginacaoMultas() {
+  const campos = {
+    filtroMuVeiculo: { value: '', options: [{}, {}] },
+    filtroMuMotorista: { value: '', options: [{}, {}] },
+    filtroMuAIT: { value: '' },
+    quantidadeMultas: {}, totalMultas: {}, listaMultas: {}, paginacaoMultas: {}
+  };
+  const ctx = vm.createContext({
+    db: { multas: [] }, visivel: false, confirmado: false,
+    document: { getElementById: id => campos[id] || null, addEventListener() {} },
+    localStorage: { getItem: () => '1', setItem() {} },
+    fmModuloVisivel: () => ctx.visivel,
+    fmModuloCarregado: () => ctx.confirmado,
+    addEventListener() {}, moedaParaFloat: () => 0, floatParaMoeda: String,
+    fmSeletorStatusManual: () => ''
+  });
+  ctx.window = ctx;
+  vm.runInContext(paginacao, ctx);
+  return { ctx, campos, carregar(total, confirmado) {
+    ctx.db.multas = Array.from({ length: total }, (_, i) => ({ muait: `AUTO-${i + 1}` }));
+    ctx.confirmado = confirmado;
+    ctx.renderModulo('multas');
+  } };
+}
+
+test('primeira abertura de Multas ignora a página anterior mesmo se os dados já foram carregados', () => {
+  const app = ambientePaginacaoMultas();
+  app.carregar(32, true);
+  vm.runInContext('PAGINACAO.paginas.multas = 1', app.ctx);
+  app.ctx.visivel = true;
+  app.ctx.renderModulo('multas');
+  assert.match(app.campos.paginacaoMultas.innerHTML, /Página 3 de 3/);
+  assert.match(app.campos.listaMultas.innerHTML, /<b>AUTO-32<\/b>/);
+});
+
+test('abertura antes da carga avança até a última página e depois respeita navegação e filtros', () => {
+  const app = ambientePaginacaoMultas();
+  app.ctx.visivel = true;
+  app.carregar(0, false);
+  app.carregar(16, false);
+  assert.match(app.campos.paginacaoMultas.innerHTML, /Página 2 de 2/);
+  app.carregar(32, true);
+  assert.match(app.campos.paginacaoMultas.innerHTML, /Página 3 de 3/);
+  app.ctx.mudarPagina('multas', -1);
+  app.carregar(47, true);
+  assert.match(app.campos.paginacaoMultas.innerHTML, /Página 2 de 4/);
+  app.campos.filtroMuAIT.value = 'AUTO-47';
+  app.ctx.aplicarFiltroMultas();
+  assert.match(app.campos.paginacaoMultas.innerHTML, /Página 1 de 1/);
+  assert.match(app.campos.listaMultas.innerHTML, /<b>AUTO-47<\/b>/);
+  app.ctx.limparFiltroMultas();
+  assert.match(app.campos.paginacaoMultas.innerHTML, /Página 4 de 4/);
+});
+
 test('salva Sim e Não na própria multa pelo gravador existente e limpa o campo', () => {
   for (const escolha of ['Sim', 'Não']) {
     const a = ambiente();
@@ -80,6 +134,7 @@ test('multa antiga abre como Não sem herdar Sim da edição anterior nem altera
 });
 test('cancelar restaura Não e o campo aparece ao lado de Indicação no formulário e na lista', () => {
   const a = ambiente();
+  assert.match(html, /id="btn_cancel_multas" class="btn btn-primary btn-cancelar"/);
   const cancelar = html.match(/id="btn_cancel_multas"[^>]*onclick="([^"]+)"/)[1];
   a.campos.mucobrarmotorista.value = 'Sim';
   vm.runInContext(cancelar, a.ctx);
