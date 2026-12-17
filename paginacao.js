@@ -152,6 +152,8 @@ function irParaUltimaPagina(modulo){
 
 if (modulo === 'multas') {
     total = getMultasFiltradas().length;
+} else if (modulo === 'saidaVeiculos') {
+    total = getSaidaVeiculosFiltrados().length;
 } else {
     total = db[modulo]?.length || 0;
 }

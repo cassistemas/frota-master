@@ -3780,7 +3780,7 @@ function formatarDataBR(data){
 
 <script src="./manutencao-tipos.js?v=20261009-gerenciar"></script>
 <script src="./veiculos.js?v=3-ficha-na-placa"></script>
-<script src="./paginacao.js?v=20261207-limpar-manutencoes"></script>
+<script src="./paginacao.js?v=20261208-ultima-pagina-saidas"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
@@ -4388,6 +4388,8 @@ window.fmModuloVisivel = function(id){
     return !el.classList.contains("hidden");
 };
 
+let saidaAguardandoPaginaInicial = false;
+
 function navegar(id, el) {
 
     // 🔐 bloqueio por permissão (usuário comum só acessa módulos liberados)
@@ -4409,10 +4411,15 @@ function navegar(id, el) {
     document.querySelectorAll('.main>div').forEach(d => d.classList.add('hidden'));
     document.getElementById(id).classList.remove('hidden');
 
+    // Saída abre na última página, inclusive se a primeira leitura ainda estiver pendente.
+    saidaAguardandoPaginaInicial = id === 'saidaVeiculos' && !window.fmModuloCarregado(id);
+
     // Desenha a tela agora, se ela recebeu dados novos enquanto estava fechada.
     if(window.fmRenderPendente && window.fmRenderPendente[id]){
         delete window.fmRenderPendente[id];
-        try{ renderModulo(id); }catch(e){}
+        if (id !== 'saidaVeiculos') {
+            try{ renderModulo(id); }catch(e){}
+        }
     }
 
     // Gerencia o menu ativo
@@ -4435,6 +4442,7 @@ function navegar(id, el) {
     if (id === 'saidaVeiculos') {
         carregarVeiculosSelect('svveiculo');
         carregarVeiculosSelect('filtroSVVeiculo');
+        irParaUltimaPagina('saidaVeiculos');
     }
 
     // Desenha apenas a tela aberta (evita travar redesenhando tudo)
@@ -5741,6 +5749,10 @@ function escutarDados(modulo){
             // As demais ficam marcadas e sao desenhadas ao abrir o modulo.
             if(!window.fmRenderPendente) window.fmRenderPendente = {};
             if(window.fmModuloVisivel(modulo)){
+                if(modulo === 'saidaVeiculos' && saidaAguardandoPaginaInicial){
+                    irParaUltimaPagina(modulo);
+                    if(!veioDoCache) saidaAguardandoPaginaInicial = false;
+                }
                 renderModulo(modulo);
             } else {
                 window.fmRenderPendente[modulo] = true;
