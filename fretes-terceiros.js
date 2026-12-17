@@ -469,15 +469,26 @@
 
   function painelCardHTML() {
     function c(col, rot, campo) { return '    <div class="col-md-' + col + '"><label class="form-label-mini">' + rot + '</label>' + campo + '</div>'; }
+    function local(col, id, rot, estado) {
+      return '<div class="col-md-' + col + '">'
+        + '<label class="form-label-mini" for="' + id + '">' + rot + '</label>'
+        + '<div class="fm-card-local">'
+        + '<input type="text" id="' + id + '" class="form-control" autocomplete="off" data-enter-ignore'
+        + ' role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="' + id + 'Opcoes"'
+        + ' placeholder="' + (estado ? 'Digite a UF ou o estado' : 'Informe a UF primeiro') + '"' + (estado ? '' : ' disabled') + '>'
+        + '<div id="' + id + 'Opcoes" class="fm-card-local-opcoes" role="listbox" aria-label="Sugestões: ' + rot + '" hidden></div>'
+        + '<div id="' + id + 'Aviso" class="small text-muted" role="status"></div>'
+        + '</div></div>';
+    }
     return ''
       + '<div class="glass-container">'
       + '  <h5 class="mb-3">🖼️ Gerar Card do Frete</h5>'
       + '  <p class="text-muted small">Preencha os dados para gerar o card de divulgação e enviar aos motoristas e proprietários do Cadastro de Terceiros. Nada daqui é salvo no Cadastro de Fretes.</p>'
       + '  <div class="row g-3">'
-      + c(2, 'UF origem', '<select id="cardorigemuf" class="form-select"></select>')
-      + c(4, 'Cidade origem', '<select id="cardorigemcid" class="form-select"><option value="">Selecione a UF</option></select>')
-      + c(2, 'UF destino', '<select id="carddestinouf" class="form-select"></select>')
-      + c(4, 'Cidade destino', '<select id="carddestinocid" class="form-select"><option value="">Selecione a UF</option></select>')
+      + local(2, 'cardorigemuf', 'UF origem', true)
+      + local(4, 'cardorigemcid', 'Cidade origem', false)
+      + local(2, 'carddestinouf', 'UF destino', true)
+      + local(4, 'carddestinocid', 'Cidade destino', false)
       + c(3, 'Distância', '<input id="carddistancia" class="form-control" placeholder="Calculada automaticamente">')
       + c(3, 'Peso', '<input id="cardpeso" class="form-control" placeholder="Ex.: 12 TONELADAS">')
       + c(3, 'Tipo de carga', '<input id="cardtipocarga" class="form-control" placeholder="Ex.: Paletizada">')
@@ -497,19 +508,115 @@
       + '</div>';
   }
 
+  function cardBuscaLocal(campo, aoConfirmar) {
+    var lista = document.getElementById(campo.id + 'Opcoes');
+    var aviso = document.getElementById(campo.id + 'Aviso');
+    var itens = [], visiveis = [], ativo = -1, mensagem = '';
+
+    function fechar() {
+      lista.hidden = true;
+      campo.setAttribute('aria-expanded', 'false');
+      campo.removeAttribute('aria-activedescendant');
+      ativo = -1;
+    }
+
+    function atualizar(mostrar) {
+      var busca = normTxt(campo.value);
+      var exato = busca && itens.find(function (i) { return i.chaves.indexOf(busca) !== -1; });
+      var local = exato ? exato.valor : '';
+      if ((campo.dataset.local || '') !== local) {
+        campo.dataset.local = local;
+        aoConfirmar(local);
+      }
+      fechar();
+      if (!mostrar) { aviso.textContent = mensagem; return; }
+      var inicio = [], meio = [];
+      itens.forEach(function (i) {
+        if (i === exato) return;
+        if (i.chaves.some(function (k) { return k.indexOf(busca) === 0; })) inicio.push(i);
+        else if (i.chaves.some(function (k) { return k.indexOf(busca) !== -1; })) meio.push(i);
+      });
+      visiveis = (exato ? [exato] : []).concat(inicio, meio).slice(0, 30);
+      aviso.textContent = mensagem || (busca && !visiveis.length ? 'Nenhuma localidade encontrada.' : '');
+      lista.textContent = '';
+      visiveis.forEach(function (i, pos) {
+        var opcao = document.createElement('div');
+        opcao.id = lista.id + '-' + pos;
+        opcao.dataset.pos = pos;
+        opcao.setAttribute('role', 'option');
+        opcao.setAttribute('aria-selected', 'false');
+        opcao.textContent = i.rotulo;
+        lista.appendChild(opcao);
+      });
+      lista.hidden = !visiveis.length;
+      campo.setAttribute('aria-expanded', String(!lista.hidden));
+      lista.scrollTop = 0;
+    }
+
+    function escolher(pos) {
+      if (!visiveis[pos]) return;
+      campo.value = visiveis[pos].valor;
+      atualizar(false);
+    }
+
+    campo.addEventListener('input', function () { atualizar(true); });
+    campo.addEventListener('focus', function () { atualizar(true); });
+    campo.addEventListener('click', function () { if (lista.hidden) atualizar(true); });
+    campo.addEventListener('blur', function () {
+      if (campo.dataset.local) campo.value = campo.dataset.local;
+      fechar();
+    });
+    lista.addEventListener('mousedown', function (ev) {
+      if (ev.target.closest('[role="option"]')) ev.preventDefault();
+    });
+    lista.addEventListener('click', function (ev) {
+      var opcao = ev.target.closest('[role="option"]');
+      if (opcao) escolher(Number(opcao.dataset.pos));
+    });
+    campo.addEventListener('keydown', function (ev) {
+      if (ev.isComposing) return;
+      if (ev.key === 'Escape' && !lista.hidden) { ev.preventDefault(); fechar(); }
+      if (ev.key === 'Enter' && !lista.hidden) {
+        ev.preventDefault();
+        if (ativo !== -1 || visiveis.length === 1) escolher(ativo === -1 ? 0 : ativo);
+        else if (campo.dataset.local) escolher(0);
+      }
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+      if (lista.hidden) atualizar(true);
+      if (lista.hidden) return;
+      ev.preventDefault();
+      if (ativo !== -1) lista.children[ativo].setAttribute('aria-selected', 'false');
+      if (ev.key === 'ArrowDown') ativo = Math.min(ativo + 1, visiveis.length - 1);
+      else ativo = ativo === -1 ? visiveis.length - 1 : Math.max(0, ativo - 1);
+      var opcao = lista.children[ativo];
+      opcao.setAttribute('aria-selected', 'true');
+      campo.setAttribute('aria-activedescendant', opcao.id);
+      opcao.scrollIntoView({ block: 'nearest' });
+    });
+
+    return function (opcoes, texto, abrir) {
+      itens = opcoes.map(function (i) {
+        return { valor: i[0], rotulo: i[1] ? i[0] + ' — ' + i[1] : i[0], chaves: i.map(normTxt) };
+      });
+      mensagem = texto || '';
+      atualizar(abrir && document.activeElement === campo);
+    };
+  }
+
   function cardRota(ufId, cidId) {
-    var uf = val(ufId), cid = val(cidId);
-    return uf && cid ? cid + '-' + uf : '';
+    var uf = document.getElementById(ufId), cid = document.getElementById(cidId);
+    return uf && cid && uf.dataset.local && cid.dataset.local ? cid.dataset.local + '-' + uf.dataset.local : '';
   }
   var cardDistToken = 0;
   function cardDistancia() {
+    var meu = ++cardDistToken;
     var o = cardRota('cardorigemuf', 'cardorigemcid'), d = cardRota('carddestinouf', 'carddestinocid');
     var campo = document.getElementById('carddistancia');
-    if (!campo || !o || !d) return;
+    if (!campo) return;
+    if (!o || !d) { campo.value = ''; return; }
     if (o === d) { campo.value = '0 km'; return; }
     var chave = 'FM_DIST_' + o + '|' + d, cc = cacheGet(chave);
     if (cc && cc.txt) { campo.value = cc.txt; return; }
-    var meu = ++cardDistToken;
     campo.value = 'Calculando...';
     Promise.all([geocodificar(o), geocodificar(d)]).then(function (p) {
       if (meu !== cardDistToken) return;
@@ -522,14 +629,33 @@
     });
   }
 
+  var cardLimparRotas = [];
   window.renderAbaCard = function () {
     [['cardorigemuf', 'cardorigemcid'], ['carddestinouf', 'carddestinocid']].forEach(function (par) {
       var uf = document.getElementById(par[0]), cid = document.getElementById(par[1]);
-      if (!uf || uf.dataset.lig) return;
+      if (!uf || !cid || uf.dataset.lig) return;
       uf.dataset.lig = '1';
-      preencherUFs(uf);
-      uf.addEventListener('change', function () { carregarCidades(par[0], par[1], ''); });
-      cid.addEventListener('change', cardDistancia);
+      var consulta = 0;
+      var atualizarCidades = cardBuscaLocal(cid, cardDistancia);
+      var atualizarUFs = cardBuscaLocal(uf, function (sigla) {
+        var atual = ++consulta;
+        cid.value = '';
+        cid.disabled = !sigla;
+        cid.placeholder = sigla ? 'Digite a cidade' : 'Informe a UF primeiro';
+        atualizarCidades([], sigla ? 'Carregando cidades…' : '');
+        if (!sigla) return;
+        cidadesDaUF(sigla).then(function (nomes) {
+          if (atual !== consulta) return;
+          atualizarCidades(nomes.map(function (nome) { return [nome]; }), nomes.length ? '' : 'Não foi possível carregar as cidades. Informe a UF novamente.', true);
+        });
+      });
+      atualizarUFs(UFS);
+      cardLimparRotas.push(function () {
+        uf.value = '';
+        cid.value = '';
+        atualizarUFs(UFS);
+        atualizarCidades([]);
+      });
     });
     var v = document.getElementById('cardvalor');
     if (v && !v.dataset.lig) {
@@ -558,19 +684,27 @@
   }
 
   window.limparCardFrete = function () {
-    ['cardorigemuf', 'carddestinouf', 'carddistancia', 'cardpeso', 'cardtipocarga', 'cardtipoveiculo', 'cardcarregamento', 'cardentrega', 'cardvalor', 'frecontato', 'frerodape'].forEach(function (id) { setVal(id, ''); });
-    ['cardorigemcid', 'carddestinocid'].forEach(function (id) { var s = document.getElementById(id); if (s) s.innerHTML = '<option value="">Selecione a UF</option>'; });
+    cardLimparRotas.forEach(function (limpar) { limpar(); });
+    ++cardDistToken;
+    ['carddistancia', 'cardpeso', 'cardtipocarga', 'cardtipoveiculo', 'cardcarregamento', 'cardentrega', 'cardvalor', 'frecontato', 'frerodape'].forEach(function (id) { setVal(id, ''); });
     setVal('cardrastreada', 'Sim');
     freteAtual = null; cardPronto = false;
   };
 
+  function cardRotaCompleta(f) {
+    if (f.freorigem && f.fredestino) return true;
+    alert('Informe uma UF e uma cidade do cadastro para a origem e o destino.');
+    return false;
+  }
+
   window.gerarCardSelecionado = function () {
-    window.preverCardFrete(coletarCard());
+    var f = coletarCard();
+    if (cardRotaCompleta(f)) window.preverCardFrete(f);
   };
 
   window.enviarCardTerceiros = function () {
     var f = coletarCard();
-    if (!f.freorigem || !f.fredestino) { alert('Preencha origem e destino para gerar o card.'); return; }
+    if (!cardRotaCompleta(f)) return;
     freteAtual = f; cardPronto = false;
     desenharCard(freteAtual).then(function () {
       document.getElementById('modalCardFrete').classList.add('aberto');
