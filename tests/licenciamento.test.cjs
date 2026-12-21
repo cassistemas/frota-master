@@ -171,6 +171,14 @@ test('salva duas placas pelo formulário e pelo escritor existente, sem duplicar
   const window = {
     db, fmModulosCarregados: carregados, fmAssinaturasBanco: {},
     fmModuloCarregado: mod => carregados[mod] === true,
+    fmGravarPreLicenciamentoFaltantes: async encontrar => {
+      const novos = encontrar(db.preLancamentos, db.custos, db.licenciamento);
+      if (novos.length) {
+        db.preLancamentos = db.preLancamentos.concat(novos);
+        gravacoes.push(['preLancamentos', db.preLancamentos]);
+        window.FMLicenciamento.atualizarSituacaoPre();
+      }
+    },
     proPaginar: (...args) => paginas.push(args),
   };
   const { api, campo } = formulario(window);
@@ -211,8 +219,16 @@ test('salva duas placas pelo formulário e pelo escritor existente, sem duplicar
   campo('lFiltroAno').value = '2027';
   preencher('TRP2H05');
   campo('lano').value = '2028';
+  carregados.custos = false;
   assert.equal(await api.salvar(), true);
   assert.match(campo('lStatusSalvamento').textContent, /TRP2H05: Salvo e confirmado/);
+  assert.match(campo('lStatusPreLancamento').textContent, /aguardando a sincronização/);
+  assert.equal(campo('lAbrirPreLancamento').hidden, true);
+  assert.equal(db.preLancamentos.length, 1);
+  carregados.custos = true;
+  await window.FMCustosAPI.conciliarPreLicenciamento();
+  assert.match(campo('lStatusPreLancamento').textContent, /disponível para conferência/);
+  assert.equal(campo('lAbrirPreLancamento').hidden, false);
   assert.equal(campo('lFiltroPlaca').value, '');
   assert.equal(campo('lFiltroAno').value, '');
   assert.match(campo('listaLicenciamento').innerHTML, /^<tr><td>TRP2H05<\/td>[\s\S]*TRO4E59/);
@@ -264,4 +280,53 @@ test('envia um único pré-lançamento e separa competência e vencimento após 
   assert.equal(filtrar('competencia', '2027-01-01', '2027-01-31')[0].valor, 433.34);
   assert.equal(filtrar('caixa', '2027-01-01', '2027-01-31').length, 0);
   assert.equal(filtrar('caixa', '2027-03-12', '2027-03-12').reduce((soma, p) => soma + Math.round(p.valor * 100), 0), 130003);
+});
+
+test('concilia TRP-2H05 e TRO-4E59 em qualquer ordem de leitura, sem reabrir itens encerrados', async () => {
+  for (const ordem of [['preLancamentos', 'licenciamento', 'custos'], ['custos', 'preLancamentos', 'licenciamento'], ['licenciamento', 'custos', 'preLancamentos']]) {
+    const ler = nome => fs.readFileSync(path.join(__dirname, '..', nome), 'utf8');
+    const html = ler('index.html');
+    const db = { licenciamento: ['TRP-2H05', 'TRO-4E59', 'ABC-1D23', 'DEF-4G56'].map((lveiculo, i) => {
+      const x = dados({ lveiculo, id: 'lic-' + i });
+      assert.equal(modulo().preparar(x, null), '');
+      return x;
+    }), preLancamentos: [], custos: [] };
+    const carregados = new Set();
+    const remoto = { licenciamento: db.licenciamento, preLancamentos: [
+      { origemChave: 'licenciamento:lic-2', origemModulo: 'licenciamento', situacaoPre: 'descartado' },
+      { origemChave: 'licenciamento:lic-3', origemModulo: 'licenciamento', situacaoPre: 'confirmado' },
+    ] };
+    let transacoes = 0, gravacoes = 0;
+    const window = { fmModuloCarregado: mod => carregados.has(mod), FMCustosBanco: { lerTransacao: async () => ({ lista: [] }) } };
+    const context = vm.createContext({ db, window, auth: { currentUser: {} }, console,
+      document: { readyState: 'loading', addEventListener() {} },
+      dbCloud: { collection: () => ({ doc: mod => mod }), runTransaction: async executar => {
+        transacoes++;
+        return executar({ get: async mod => ({ exists: true, data: () => ({ dados: remoto[mod] }) }),
+          set: (mod, payload) => { gravacoes++; remoto[mod] = payload.dados; } });
+      } },
+    });
+    const inicio = html.indexOf('window.fmGravarPreLicenciamentoFaltantes =');
+    vm.runInContext(html.slice(inicio, html.indexOf('// Reverte somente o par', inicio)), context);
+    vm.runInContext(ler('competencia-despesas.js'), context);
+    vm.runInContext(ler('custos-frota.js'), context);
+    const api = window.FMCustosAPI;
+    for (const mod of ordem.slice(0, -1)) {
+      carregados.add(mod);
+      await api.conciliarPreLicenciamento();
+      assert.equal(transacoes, 0);
+    }
+    carregados.add(ordem[2]);
+    window.fmSincronizarPreLancamentos();
+    assert.equal(db.preLancamentos.length, 0);
+    await api.conciliarPreLicenciamento();
+    assert.equal(gravacoes, 1);
+    assert.deepEqual(Array.from(remoto.preLancamentos.slice(2), x => x.veiculo), ['TRP-2H05', 'TRO-4E59']);
+    await api.conciliarPreLicenciamento(); // Mesmo antes da atualização local, o banco impede duplicação.
+    assert.equal(gravacoes, 1);
+    db.preLancamentos = remoto.preLancamentos;
+    assert.equal(api.situacaoPreLicenciamento(db.licenciamento[0]), 'pendente');
+    assert.equal(api.situacaoPreLicenciamento(db.licenciamento[2]), 'descartado');
+    assert.equal(api.situacaoPreLicenciamento(db.licenciamento[3]), 'confirmado');
+  }
 });

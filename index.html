@@ -2613,6 +2613,8 @@ Limpar
                     <button type="button" id="btn_cancel_licenciamento" class="btn btn-outline-secondary btn-cancelar" onclick="FMLicenciamento.limpar()">Cancelar</button>
                     <button type="button" id="btn_salvar_licenciamento" class="btn btn-primary" aria-describedby="lStatusSalvamento" onclick="FMLicenciamento.salvar()" disabled>Salvar Licenciamento</button>
                     <p id="lStatusSalvamento" class="small text-muted text-end w-100 mb-0" role="status">Carregando os dados de Licenciamento…</p>
+    <p id="lStatusPreLancamento" class="small text-muted text-end w-100 mb-0" role="status"></p>
+    <button type="button" id="lAbrirPreLancamento" class="btn btn-sm btn-outline-primary" onclick="FMLicenciamento.abrirPreLancamento()" hidden>Abrir pré-lançamento</button>
                 </div>
             </div>
         </div>
@@ -4183,6 +4185,8 @@ function salvarNuvem(modulos, opcoes){
             return fmAssinaturaModulo(db[mod]) === assinaturasEnviadas[mod];
         }));
         ok.forEach(function(mod){ window.fmAssinaturasBanco[mod] = assinaturasEnviadas[mod]; });
+        // Também cobre reenvios da fila e a atribuição de IDs aos registros antigos.
+        if(ok.includes('licenciamento')) window.FMCustosAPI?.conciliarPreLicenciamento?.();
         if(falhas.length){
             console.error("Falha ao gravar no banco:", falhas);
             var code = (falhas[0].err && falhas[0].err.code) || "desconhecido";
@@ -4349,6 +4353,26 @@ window.fmSalvarConfirmacoesPre = function(){
     });
 };
 
+
+// Acrescenta somente prévias faltantes, preservando o estado mais recente dos três módulos.
+window.fmGravarPreLicenciamentoFaltantes = async function(encontrarFaltantes){
+    if(typeof auth === 'undefined' || !auth.currentUser || typeof dbCloud === 'undefined') return;
+    const frota = dbCloud.collection('frota');
+    const refPre = frota.doc('preLancamentos');
+    const ler = doc => {
+        const payload = doc.exists ? (doc.data() || {}) : {};
+        return Array.isArray(payload.dados) ? payload.dados : [];
+    };
+    await dbCloud.runTransaction(async tx => {
+        const [pre, custos, licenciamento] = await Promise.all([
+            tx.get(refPre), window.FMCustosBanco.lerTransacao(tx, frota.doc('custos')),
+            tx.get(frota.doc('licenciamento'))
+        ]);
+        const atuais = ler(pre);
+        const novos = encontrarFaltantes(atuais, custos.lista, ler(licenciamento));
+        if(novos.length) tx.set(refPre, {dados: atuais.concat(novos), atualizadoEm: new Date().toISOString()}, {merge: true});
+    });
+};
 
 // Reverte somente o par solicitado, usando os dados mais recentes do banco.
 // A transação não permite remover o custo sem reabrir o pré-lançamento.
@@ -5711,7 +5735,7 @@ function escutarDados(modulo){
         }
 
         if((window.fmConfirmacaoPreEmAndamento || Date.now() < (window.fmIgnorarSnapshotConfirmacaoAte || 0)) &&
-           modulo === "preLancamentos"){ 
+           modulo === "preLancamentos"){
             if(!veioDoCache){
                 window.fmModulosCarregados[modulo] = true;
                 const dadosConfirmados = doc.exists && Array.isArray((doc.data() || {}).dados)
@@ -5727,6 +5751,9 @@ function escutarDados(modulo){
             const brutos = modulo === 'custos' ? custosCompletos : (Array.isArray(payload.dados) ? payload.dados : []);
             const recebidos = typeof window.fmFiltrarRegistrosExcluidos === "function"
                 ? window.fmFiltrarRegistrosExcluidos(modulo, brutos) : brutos;
+            const assinaturaRecebida = !veioDoCache && modulo === 'licenciamento' ? fmAssinaturaModulo(brutos) : null;
+            const idsLicenciamentoFaltantes = modulo === 'licenciamento' && !veioDoCache && recebidos.some(r =>
+                r && !r._rid && !r._fid && !r.id && !r.uid && !r.codigo && !r._id && !r._origemUid);
             const remotos = typeof fmDeduplicarLista === "function"
                 ? fmDeduplicarLista(modulo, recebidos, false).dados : recebidos;
             const filaDados = typeof fmFilaDadosLer === "function" ? fmFilaDadosLer() : {};
@@ -5767,8 +5794,9 @@ function escutarDados(modulo){
             // resposta do servidor libera gravacoes que substituem o documento.
             if(!veioDoCache){
                 window.fmModulosCarregados[modulo] = true;
-                window.fmAssinaturasBanco[modulo] = fmAssinaturaModulo(brutos);
-                if((pendente || recebidos.length !== brutos.length) && fmAssinaturaModulo(db[modulo]) !== fmAssinaturaModulo(brutos)){
+                const base = modulo === 'licenciamento' ? assinaturaRecebida : fmAssinaturaModulo(brutos);
+                window.fmAssinaturasBanco[modulo] = base;
+                if((pendente || idsLicenciamentoFaltantes || recebidos.length !== brutos.length) && fmAssinaturaModulo(db[modulo]) !== base){
                     salvarNuvem([modulo]);
                 } else if(pendente) {
                     fmFilaRemover([modulo]);
@@ -5788,6 +5816,9 @@ function escutarDados(modulo){
                 }
             }
             if(typeof marcarRegistrosCarregados === "function") marcarRegistrosCarregados(db[modulo]);
+            if(!veioDoCache && ['licenciamento', 'custos', 'preLancamentos'].includes(modulo)){
+                window.FMCustosAPI?.conciliarPreLicenciamento?.();
+            }
             if(['plantoes', 'motoristas', 'veiculos'].includes(modulo) && window.FMPlantao && window.fmModuloVisivel('diarias')) window.FMPlantao.render();
             if(modulo === 'motoristas' && window.fmModuloVisivel('diarias')) window.FMMobilidade?.render();
             if(['motoristas', 'veiculos'].includes(modulo) && window.fmModuloVisivel('diarias') && document.getElementById('diTerceirosConteudo')?.hidden === false) window.FMDiariasTerceiros?.abrir();
@@ -5799,6 +5830,9 @@ function escutarDados(modulo){
             // Desenha a tela que o usuario esta vendo (e o painel inicial).
             // As demais ficam marcadas e sao desenhadas ao abrir o modulo.
             if(!window.fmRenderPendente) window.fmRenderPendente = {};
+            if(!veioDoCache && modulo === 'preLancamentos' && window.fmModuloVisivel('custos')){
+                renderModulo('custos');
+            }
             if(window.fmModuloVisivel(modulo)){
                 if(modulo === 'saidaVeiculos' && saidaAguardandoPaginaInicial){
                     irParaUltimaPagina(modulo);
@@ -7322,8 +7356,14 @@ window.fmAtualizarVinculosVeiculo = fmAtualizarVinculosVeiculo;
 function fmPrepararRegistro(mod, novo, anterior){
     novo = novo && typeof novo === "object" ? novo : {};
     anterior = anterior && typeof anterior === "object" ? anterior : null;
-    novo._rid = (anterior && (anterior._rid || anterior._fid || anterior.id)) || novo._rid || fmNovoRegistroId();
+    novo._rid = (anterior && (anterior._rid || anterior._fid || anterior.id ||
+        (mod === 'licenciamento' && (anterior._id || anterior.uid || anterior._origemUid || anterior.codigo)))) || novo._rid || fmNovoRegistroId();
     if(anterior){
+        if(mod === 'licenciamento'){
+            ['id', '_id', '_fid', 'uid', 'codigo'].forEach(function(k){
+                if(anterior[k] != null && novo[k] == null) novo[k] = anterior[k];
+            });
+        }
         ["_registradoPor","_registradoEm","_origemUid","fmPreLancamentoExcluido","fmOrigemExcluida","fmManutencaoExcluida","fmEstoqueExcluido","fmEventosPneusExcluidos"].forEach(function(k){
             if(anterior[k] != null && novo[k] == null) novo[k] = anterior[k];
         });
@@ -7471,7 +7511,10 @@ function fmDeduplicarLista(mod, lista, atribuirIds){
     });
     var dados = ordem.map(function(k){
         var r = mapa[k];
-        if(atribuirIds && !r._rid && !r._fid && !r.id && !r.uid && !r.codigo) r._rid = fmNovoRegistroId();
+        if(atribuirIds && !r._rid && !r._fid && !r.id && !r.uid && !r.codigo){
+            // Preserve a chave usada pelas prévias antigas de Licenciamento.
+            r._rid = (mod === 'licenciamento' && (r._id || r._origemUid)) || fmNovoRegistroId();
+        }
         return r;
     });
     return { dados:dados, removidos:removidos };
@@ -10296,8 +10339,8 @@ style="width:100%; height:400px; border:none;">
 <script src="./editar-rolar.js?v=20261202-edicao-silenciosa"></script>
 <script src="./civ-competencia.js?v=20261009-1"></script>
 <script src="./competencia-despesas.js?v=20261110-compacta"></script>
-<script src="./licenciamento.js?v=3-cadastro-e-sincronizacao"></script>
-<script src="./custos-frota.js?v=20261208-licenciamento"></script>
+<script src="./licenciamento.js?v=4-previa-banco"></script>
+<script src="./custos-frota.js?v=20261209-previa-licenciamento"></script>
 <script src="./exclusao-vinculada.js?v=5-seguros"></script>
 <script src="./pneus-veiculos.js?v=2-cadastro-em-uso"></script>
 <script src="./resultado-veiculos.js?v=1"></script>

@@ -108,8 +108,29 @@
     sel.innerHTML = html;
     sel.value = nova?.vplaca || atual || '';
   }
-  const identidade = registro => registro._rid || registro._fid || registro.id;
-  let salvamentoAtual = 0, ultimoRegistroId = null;
+  const identidade = registro => registro.id || registro._id || registro._rid || registro._fid || registro.uid || registro._origemUid || registro.codigo;
+  let salvamentoAtual = 0, ultimoRegistroId = null, registroAcompanhado = null;
+  function atualizarSituacaoPre() {
+    const aviso = el('lStatusPreLancamento'), atalho = el('lAbrirPreLancamento');
+    if (!aviso || !atalho) return;
+    const situacao = registroAcompanhado && (root.FMCustosAPI?.situacaoPreLicenciamento?.(registroAcompanhado) || 'aguardando');
+    aviso.textContent = ({
+      aguardando: 'Pré-lançamento: aguardando a sincronização com a Gestão da Frota.',
+      pendente: 'Pré-lançamento disponível para conferência.',
+      confirmado: 'O pré-lançamento já foi confirmado em Lançamentos.',
+      descartado: 'O pré-lançamento foi descartado e não será recriado.',
+      indisponivel: 'Não há pré-lançamento pendente para este licenciamento.'
+    })[situacao] || '';
+    atalho.hidden = situacao !== 'pendente';
+  }
+  function abrirPreLancamento(indice) {
+    const registro = Number.isInteger(indice) ? lista()[indice] : registroAcompanhado;
+    if (!registro) return;
+    const api = root.FMCustosAPI;
+    const situacao = api?.situacaoPreLicenciamento?.(registro);
+    if (situacao === 'pendente') api.abrirPreLicenciamento(registro);
+    else root.alert(({ confirmado: 'Este pré-lançamento já foi confirmado em Lançamentos.', descartado: 'Este pré-lançamento foi descartado.', indisponivel: 'Este registro não gera pré-lançamento.' })[situacao] || 'O pré-lançamento ainda está aguardando sincronização. Não cadastre novamente.');
+  }
   function aposSalvar(registro) {
     ultimoRegistroId = identidade(registro);
     ['lFiltroAno', 'lFiltroPlaca'].forEach(id => { const filtro = el(id); if (filtro) filtro.value = ''; });
@@ -125,8 +146,13 @@
       pendente: 'Aguardando confirmação do banco. Não cadastre novamente.',
       erro: 'O banco não confirmou o salvamento. Confira a sincronização antes de cadastrar novamente.'
     };
+    registroAcompanhado = registro;
+    atualizarSituacaoPre();
     return estado => {
-      if (envio === salvamentoAtual && situacoes[estado]) status(registro.lveiculo + ': ' + situacoes[estado]);
+      if (envio === salvamentoAtual && situacoes[estado]) {
+        status(registro.lveiculo + ': ' + situacoes[estado]);
+        atualizarSituacaoPre();
+      }
     };
   }
   const camposMoeda = ['lipva', 'ltaxa'];
@@ -181,7 +207,7 @@
     atualizarBotao();
     previa();
   }
-  root.FMLicenciamento = { salvar, limpar, preparar, pronto, atualizarVeiculos, aposLimpar, aposEditar, aposSalvar, acompanharSalvamento, render, distribuir };
+  root.FMLicenciamento = { salvar, limpar, preparar, pronto, atualizarVeiculos, aposLimpar, aposEditar, aposSalvar, acompanharSalvamento, atualizarSituacaoPre, abrirPreLancamento, render, distribuir };
   if (root.document) document.addEventListener('DOMContentLoaded', ligar);
 
   function render() {
@@ -210,7 +236,8 @@
       if (v.antigo) antigos += v.total;
       if (p) veiculos.add(p);
       const venc = typeof formatarVencimento === 'function' ? formatarVencimento(x.lvencimento) : esc(x.lvencimento);
-      return `<tr><td>${esc(x.lveiculo || '—')}</td><td>${esc(ano(x) || '—')}</td><td>${venc}</td><td>${compBR(competencia(x))}</td><td>${v.antigo ? '—' : brl(v.ipva)}</td><td>${v.antigo ? '—' : brl(v.taxa)}</td><td><strong>${brl(v.total)}</strong></td><td>${esc(meses(x))}</td><td><button type="button" class="btn-edit" aria-label="Editar Licenciamento" onclick="editar('licenciamento',${i})">✎</button> <button type="button" class="btn-del" aria-label="Excluir Licenciamento" onclick="deletar('licenciamento',${i})">✕</button></td></tr>`;
+      const atalho = v.total > 0 ? ` <button type="button" class="btn-edit" onclick="FMLicenciamento.abrirPreLancamento(${i})">Ver pré-lançamento</button>` : '';
+      return `<tr><td>${esc(x.lveiculo || '—')}</td><td>${esc(ano(x) || '—')}</td><td>${venc}</td><td>${compBR(competencia(x))}</td><td>${v.antigo ? '—' : brl(v.ipva)}</td><td>${v.antigo ? '—' : brl(v.taxa)}</td><td><strong>${brl(v.total)}</strong></td><td>${esc(meses(x))}</td><td><button type="button" class="btn-edit" aria-label="Editar Licenciamento" onclick="editar('licenciamento',${i})">✎</button> <button type="button" class="btn-del" aria-label="Excluir Licenciamento" onclick="deletar('licenciamento',${i})">✕</button>${atalho}</td></tr>`;
     }).join('') || '<tr data-pro-vazio="1"><td colspan="9">Nenhum Licenciamento Encontrado.</td></tr>';
     el('lTotalIPVA').textContent = brl(ipva);
     el('lTotalTaxas').textContent = brl(taxa);
