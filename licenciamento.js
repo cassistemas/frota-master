@@ -78,7 +78,57 @@
     previa();
   }
   function limpar() { root.limparForm('licenciamento', campos, 'l_idx'); }
-  function salvar() { return root.salvar('licenciamento', campos, 'l_idx'); }
+  function pronto() { return root.fmModuloCarregado?.('licenciamento') === true; }
+  function salvar() {
+    atualizarBotao();
+    if (!pronto()) return false;
+    return root.salvar('licenciamento', campos, 'l_idx');
+  }
+  function status(texto) {
+    const aviso = el('lStatusSalvamento');
+    if (aviso) aviso.textContent = texto;
+  }
+  function atualizarBotao() {
+    const btn = el('btn_salvar_licenciamento');
+    if (!btn) return;
+    const carregado = pronto();
+    btn.disabled = !carregado;
+    if (!carregado) status('Carregando os dados de Licenciamento…');
+    else if (salvamentoAtual === 0) status('');
+  }
+  function atualizarVeiculos() {
+    const sel = el('lveiculo');
+    if (!sel) return;
+    const atual = sel.value;
+    const base = typeof db !== 'undefined' ? db : root.db;
+    const opcoes = (base?.veiculos || []).filter(v => v?.vplaca && String(v.vstatus || '').toUpperCase() !== 'VENDIDO');
+    const nova = opcoes.find(v => v.vplaca === atual) || opcoes.find(v => placa(v.vplaca) === placa(atual));
+    const html = '<option value="">Veículo...</option>' + opcoes.map(v => `<option value="${esc(v.vplaca)}">${esc(v.vplaca)}</option>`).join('') +
+      (atual && !nova ? `<option value="${esc(atual)}">${esc(atual)} (fora da lista ativa)</option>` : '');
+    sel.innerHTML = html;
+    sel.value = nova?.vplaca || atual || '';
+  }
+  const identidade = registro => registro._rid || registro._fid || registro.id;
+  let salvamentoAtual = 0, ultimoRegistroId = null;
+  function aposSalvar(registro) {
+    ultimoRegistroId = identidade(registro);
+    ['lFiltroAno', 'lFiltroPlaca'].forEach(id => { const filtro = el(id); if (filtro) filtro.value = ''; });
+    render();
+    if (typeof root.proPaginar === 'function') root.proPaginar('listaLicenciamento', 1);
+  }
+  function acompanharSalvamento(registro) {
+    const envio = ++salvamentoAtual;
+    const situacoes = {
+      enviando: 'Enviando ao banco…',
+      confirmado: 'Salvo e confirmado no banco.',
+      fila: 'Registrado nesta sessão. O envio ainda está pendente; não cadastre novamente.',
+      pendente: 'Aguardando confirmação do banco. Não cadastre novamente.',
+      erro: 'O banco não confirmou o salvamento. Confira a sincronização antes de cadastrar novamente.'
+    };
+    return estado => {
+      if (envio === salvamentoAtual && situacoes[estado]) status(registro.lveiculo + ': ' + situacoes[estado]);
+    };
+  }
   const camposMoeda = ['lipva', 'ltaxa'];
   const somenteDigitos = valor => valor.replace(/\D/g, '');
   function mascararMoeda(input, evento) {
@@ -127,15 +177,20 @@
       render();
       if (typeof root.proPaginar === 'function') root.proPaginar('listaLicenciamento', 1);
     }));
+    atualizarVeiculos();
+    atualizarBotao();
     previa();
   }
-  root.FMLicenciamento = { salvar, limpar, preparar, aposLimpar, aposEditar, render, distribuir };
+  root.FMLicenciamento = { salvar, limpar, preparar, pronto, atualizarVeiculos, aposLimpar, aposEditar, aposSalvar, acompanharSalvamento, render, distribuir };
   if (root.document) document.addEventListener('DOMContentLoaded', ligar);
 
   function render() {
+    atualizarBotao();
     const tb = el('listaLicenciamento');
     if (!tb) return;
     const registros = lista().map((x, i) => ({ x, i }));
+    const recente = ultimoRegistroId == null ? -1 : registros.findIndex(({ x }) => identidade(x) === ultimoRegistroId);
+    if (recente > 0) registros.unshift(registros.splice(recente, 1)[0]);
     const anos = [...new Set(registros.map(({ x }) => String(ano(x))).filter(Boolean))].sort().reverse();
     const placas = new Map();
     registros.forEach(({ x }) => { const p = placa(x.lveiculo); if (p && !placas.has(p)) placas.set(p, x.lveiculo); });

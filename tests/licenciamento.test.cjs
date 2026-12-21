@@ -4,29 +4,30 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function modulo(document) {
-  const window = { document };
+function modulo(document, window = {}) {
+  window.document = document;
   const fonte = fs.readFileSync(path.join(__dirname, '..', 'licenciamento.js'), 'utf8');
-  vm.runInNewContext(fonte, { window, document });
+  vm.runInNewContext(fonte, { window, document, Option: function (text, value) { Object.assign(this, { text, value }); } });
   return window.FMLicenciamento;
 }
 
-function formulario() {
+function formulario(window) {
   const elementos = new Map();
   const campo = id => {
     if (!elementos.has(id)) {
       const eventos = new Map();
       elementos.set(id, {
-        value: '', selectionStart: 0, selectionEnd: 0,
+        value: '', style: {}, selectionStart: 0, selectionEnd: 0,
         addEventListener: (tipo, fn) => eventos.set(tipo, fn),
         disparar: (tipo, evento) => eventos.get(tipo)?.(evento),
         setSelectionRange(inicio, fim) { this.selectionStart = inicio; this.selectionEnd = fim; },
+        replaceChildren(...opcoes) { this.opcoes = opcoes; this.value = opcoes[0]?.value ?? ''; },
       });
     }
     return elementos.get(id);
   };
   let ligar;
-  modulo({ getElementById: campo, addEventListener: (tipo, fn) => { if (tipo === 'DOMContentLoaded') ligar = fn; } });
+  const api = modulo({ getElementById: campo, addEventListener: (tipo, fn) => { if (tipo === 'DOMContentLoaded') ligar = fn; } }, window);
   ligar();
 
   function inserir(id, texto, inputType = 'insertText') {
@@ -44,7 +45,7 @@ function formulario() {
     if (!cancelado) inserir(id, texto, 'insertFromPaste');
   }
   const valor = id => campo(id).value.replace(/\s/g, ' ');
-  return { campo, inserir, colar, valor };
+  return { api, campo, inserir, colar, valor };
 }
 
 test('formata IPVA e taxa a cada dígito e atualiza o total sem sair do campo', () => {
@@ -122,6 +123,110 @@ test('preserva o total antigo sem atribuí-lo ao IPVA ou à taxa ao editar', () 
   assert.equal(x.lvalor, 345.67);
   assert.equal(x.lipva, null);
   assert.equal(x.ltaxa, null);
+});
+
+test('atualiza as placas elegíveis sem perder a seleção durante a leitura dos veículos', () => {
+  const window = { db: { veiculos: [{ vplaca: 'TRO4E59' }] } };
+  const { api, campo } = formulario(window);
+  const seletor = campo('lveiculo');
+  seletor.value = 'TRO4E59';
+  window.db.veiculos.push({ vplaca: 'TRP2H05' }, { vplaca: 'VEN1D23', vstatus: 'Vendido' });
+  api.atualizarVeiculos();
+  assert.equal(seletor.value, 'TRO4E59');
+  assert.match(seletor.innerHTML, /value="TRP2H05"/);
+  assert.doesNotMatch(seletor.innerHTML, /VEN1D23/);
+  window.db.veiculos.shift();
+  api.atualizarVeiculos();
+  assert.equal(seletor.value, 'TRO4E59');
+  assert.match(seletor.innerHTML, /TRO4E59 \(fora da lista ativa\)/);
+});
+
+test('distingue envio pendente de confirmação e ignora retornos de um lançamento anterior', () => {
+  const { api, campo } = formulario({ fmModuloCarregado: () => true });
+  const aviso = campo('lStatusSalvamento');
+  const primeiro = api.acompanharSalvamento({ lveiculo: 'TRO4E59' });
+  primeiro('pendente');
+  assert.match(aviso.textContent, /TRO4E59: Aguardando confirmação/);
+  const segundo = api.acompanharSalvamento({ lveiculo: 'TRP2H05' });
+  segundo('fila');
+  primeiro('confirmado');
+  assert.match(aviso.textContent, /TRP2H05: .*envio ainda está pendente/);
+  segundo('confirmado');
+  assert.match(aviso.textContent, /TRP2H05: Salvo e confirmado/);
+});
+
+test('salva duas placas pelo formulário e pelo escritor existente, sem duplicar os pré-lançamentos', async () => {
+  const ler = nome => fs.readFileSync(path.join(__dirname, '..', nome), 'utf8');
+  const trecho = (inicio, fim) => {
+    const html = ler('index.html');
+    const de = html.indexOf(inicio);
+    const ate = html.indexOf(fim, de);
+    assert.ok(de >= 0 && ate > de);
+    return html.slice(de, ate);
+  };
+  const db = { licenciamento: [], preLancamentos: [], custos: [], veiculos: [{ vplaca: 'TRO4E59' }, { vplaca: 'TRP2H05' }] };
+  const carregados = { licenciamento: false, custos: true, preLancamentos: true };
+  const gravacoes = [], paginas = [];
+  let proximoId = 0;
+  const window = {
+    db, fmModulosCarregados: carregados, fmAssinaturasBanco: {},
+    fmModuloCarregado: mod => carregados[mod] === true,
+    proPaginar: (...args) => paginas.push(args),
+  };
+  const { api, campo } = formulario(window);
+  const context = vm.createContext({
+    db, window, auth: { currentUser: {} }, setTimeout, clearTimeout, console,
+    document: { readyState: 'loading', addEventListener() {}, getElementById: campo },
+    dbCloud: { collection: () => ({ doc: mod => ({ set: async payload => { gravacoes.push([mod, payload.dados]); } }) }) },
+    fmAssinaturaModulo: JSON.stringify, fmFilaLer: () => [], fmFilaAdicionar() {}, fmFilaRemover() {}, statusNuvem() {},
+    fmNovoRegistroId: () => `lic-${++proximoId}`,
+    alert: texto => assert.fail(texto),
+  });
+  vm.runInContext(ler('competencia-despesas.js'), context);
+  vm.runInContext(ler('custos-frota.js'), context);
+  vm.runInContext(trecho('function salvarNuvem(', '// Edicao pontual de um custo existente.'), context);
+  vm.runInContext(trecho('function fmPrepararRegistro(', 'function fmTextoChave('), context);
+  vm.runInContext(trecho('function salvar(mod,', 'function feriasParaUtc('), context);
+  vm.runInContext(trecho('function limparForm(', 'function editar('), context);
+  window.salvar = context.salvar;
+  window.limparForm = context.limparForm;
+
+  function preencher(placa) {
+    Object.entries(dados({ lveiculo: placa, lmeses: '1' })).forEach(([id, valor]) => { campo(id).value = valor; });
+  }
+  preencher('TRO4E59');
+  assert.equal(campo('btn_salvar_licenciamento').disabled, true);
+  assert.equal(api.salvar(), false);
+  assert.equal(context.salvar('licenciamento', [], 'l_idx'), false);
+  assert.equal(db.licenciamento.length, 0);
+  assert.equal(gravacoes.length, 0);
+  carregados.licenciamento = true;
+  api.render();
+  assert.equal(campo('btn_salvar_licenciamento').disabled, false);
+  const primeiroEnvio = api.salvar();
+  assert.match(campo('lStatusSalvamento').textContent, /TRO4E59: Enviando/);
+  assert.equal(await primeiroEnvio, true);
+
+  campo('lFiltroPlaca').value = 'TRO4E59';
+  campo('lFiltroAno').value = '2027';
+  preencher('TRP2H05');
+  campo('lano').value = '2028';
+  assert.equal(await api.salvar(), true);
+  assert.match(campo('lStatusSalvamento').textContent, /TRP2H05: Salvo e confirmado/);
+  assert.equal(campo('lFiltroPlaca').value, '');
+  assert.equal(campo('lFiltroAno').value, '');
+  assert.match(campo('listaLicenciamento').innerHTML, /^<tr><td>TRP2H05<\/td>[\s\S]*TRO4E59/);
+  assert.deepEqual(paginas, [['listaLicenciamento', 1], ['listaLicenciamento', 1]]);
+  assert.deepEqual(db.licenciamento.map(x => [x._rid, x.lveiculo, x.lano, x.lvalor]), [
+    ['lic-1', 'TRO4E59', '2027', 1300.03], ['lic-2', 'TRP2H05', '2028', 1300.03],
+  ]);
+  assert.deepEqual(gravacoes.map(([mod, lista]) => [mod, lista.length]), [
+    ['licenciamento', 1], ['preLancamentos', 1], ['licenciamento', 2], ['preLancamentos', 2],
+  ]);
+  window.fmSincronizarPreLancamentos();
+  assert.deepEqual(Array.from(db.preLancamentos, x => [x.origemChave, x.veiculo]), [
+    ['licenciamento:lic-1', 'TRO4E59'], ['licenciamento:lic-2', 'TRP2H05'],
+  ]);
 });
 
 test('envia um único pré-lançamento e separa competência e vencimento após confirmar', () => {
