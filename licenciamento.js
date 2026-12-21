@@ -125,7 +125,7 @@
     sel.innerHTML = html;
     sel.value = nova?.vplaca || atual || '';
   }
-  let salvamentoAtual = 0, ultimoRegistroId = null, registroAcompanhado = null;
+  let salvamentoAtual = 0, registroAcompanhado = null;
   function atualizarSituacaoPre() {
     const aviso = el('lStatusPreLancamento'), atalho = el('lAbrirPreLancamento');
     const api = root.FMCustosAPI;
@@ -185,11 +185,15 @@
       if (botao) botao.disabled = false;
     }
   }
-  function aposSalvar(registro) {
-    ultimoRegistroId = identidade(registro);
-    ['lFiltroAno', 'lFiltroPlaca'].forEach(id => { const filtro = el(id); if (filtro) filtro.value = ''; });
+  function irParaUltimaPagina() {
+    root.proPaginar?.('listaLicenciamento', 'ultima');
+  }
+  function aposSalvar(novoRegistro) {
+    if (novoRegistro) {
+      ['lFiltroAno', 'lFiltroPlaca'].forEach(id => { const filtro = el(id); if (filtro) filtro.value = ''; });
+    }
     render();
-    if (typeof root.proPaginar === 'function') root.proPaginar('listaLicenciamento', 1);
+    if (novoRegistro) irParaUltimaPagina();
   }
   function acompanharSalvamento(registro) {
     const envio = ++salvamentoAtual;
@@ -261,7 +265,7 @@
     atualizarBotao();
     previa();
   }
-  root.FMLicenciamento = { salvar, limpar, preparar, pronto, atualizarVeiculos, indiceEmEdicao, aposLimpar, aposEditar, aposSalvar, acompanharSalvamento, atualizarSituacaoPre, abrirPreLancamento, render, distribuir };
+  root.FMLicenciamento = { salvar, limpar, preparar, pronto, atualizarVeiculos, indiceEmEdicao, aposLimpar, aposEditar, aposSalvar, acompanharSalvamento, atualizarSituacaoPre, abrirPreLancamento, render, irParaUltimaPagina, distribuir };
   if (root.document) document.addEventListener('DOMContentLoaded', ligar);
 
   function render() {
@@ -269,8 +273,6 @@
     const tb = el('listaLicenciamento');
     if (!tb) return;
     const registros = lista().map((x, i) => ({ x, i }));
-    const recente = ultimoRegistroId == null ? -1 : registros.findIndex(({ x }) => identidade(x) === ultimoRegistroId);
-    if (recente > 0) registros.unshift(registros.splice(recente, 1)[0]);
     const anos = [...new Set(registros.map(({ x }) => String(ano(x))).filter(Boolean))].sort().reverse();
     const placas = new Map();
     registros.forEach(({ x }) => { const p = placa(x.lveiculo); if (p && !placas.has(p)) placas.set(p, x.lveiculo); });

@@ -231,8 +231,11 @@ test('salva duas placas pelo formulário e pelo escritor existente, sem duplicar
   assert.equal(campo('lAbrirPreLancamento').hidden, false);
   assert.equal(campo('lFiltroPlaca').value, '');
   assert.equal(campo('lFiltroAno').value, '');
-  assert.match(campo('listaLicenciamento').innerHTML, /^<tr><td>TRP2H05<\/td>[\s\S]*TRO4E59/);
-  assert.deepEqual(paginas, [['listaLicenciamento', 1], ['listaLicenciamento', 1]]);
+  assert.match(campo('listaLicenciamento').innerHTML, /^<tr><td>TRO4E59<\/td>[\s\S]*<tr><td>TRP2H05<\/td>/);
+  assert.deepEqual(paginas, [['listaLicenciamento', 'ultima'], ['listaLicenciamento', 'ultima']]);
+  api.aposSalvar(false);
+  assert.match(campo('listaLicenciamento').innerHTML, /^<tr><td>TRO4E59<\/td>[\s\S]*<tr><td>TRP2H05<\/td>/);
+  assert.equal(paginas.length, 2);
   assert.deepEqual(db.licenciamento.map(x => [x._rid, x.lveiculo, x.lano, x.lvalor]), [
     ['lic-1', 'TRO4E59', '2027', 1300.03], ['lic-2', 'TRP2H05', '2028', 1300.03],
   ]);

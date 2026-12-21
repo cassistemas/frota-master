@@ -4468,6 +4468,7 @@ window.fmModuloVisivel = function(id){
 };
 
 let saidaAguardandoPaginaInicial = false;
+let licenciamentoAguardandoPaginaInicial = false;
 
 function navegar(id, el) {
 
@@ -4492,6 +4493,7 @@ function navegar(id, el) {
 
     // Saída abre na última página, inclusive se a primeira leitura ainda estiver pendente.
     saidaAguardandoPaginaInicial = id === 'saidaVeiculos' && !window.fmModuloCarregado(id);
+    if(id !== 'licenciamento') licenciamentoAguardandoPaginaInicial = false;
 
     // Desenha a tela agora, se ela recebeu dados novos enquanto estava fechada.
     if(window.fmRenderPendente && window.fmRenderPendente[id]){
@@ -4749,7 +4751,7 @@ if(mod === 'saidaVeiculos' && obj.svveiculo && obj.svkmretorno && !(contexto && 
         const aoEstado = licenciamento.acompanharSalvamento(obj);
         const envio = salvarNuvem(['licenciamento'], { aoEstado });
         limparForm(mod, campos, idCampo);
-        licenciamento.aposSalvar(obj);
+        licenciamento.aposSalvar(idx === '');
         return envio;
     }
 
@@ -5712,6 +5714,14 @@ function iniciarSistema(){
     // 🔥 IMPORTANTE: carregar lista usuários
     escutarUsuarios();
    aplicarPermissoes();
+   if(usuarioLogado.tipo === 'admin' || usuarioLogado.permissoes?.licenciamento === true){
+       const link = document.querySelector('.sidebar a[data-module="licenciamento"]');
+       if(link){
+           licenciamentoAguardandoPaginaInicial = !window.fmModuloCarregado('licenciamento');
+           navegar('licenciamento', link);
+           window.FMLicenciamento?.irParaUltimaPagina();
+       }
+   }
    carregarPermissoesAdmin();
 }
     // O historico local pode ser exibido antes do login; a escuta da nuvem
@@ -5865,6 +5875,10 @@ function escutarDados(modulo){
                     if(!veioDoCache) saidaAguardandoPaginaInicial = false;
                 }
                 renderModulo(modulo);
+                if(modulo === 'licenciamento' && licenciamentoAguardandoPaginaInicial){
+                    window.FMLicenciamento?.irParaUltimaPagina();
+                    if(!veioDoCache) licenciamentoAguardandoPaginaInicial = false;
+                }
             } else {
                 window.fmRenderPendente[modulo] = true;
             }
@@ -10354,7 +10368,7 @@ style="width:100%; height:400px; border:none;">
 })();
 </script>
 <script src="./registro-usuario.js?v=5"></script>
-<script src="./paginacao-universal.js?v=2-licenciamento"></script>
+<script src="./paginacao-universal.js?v=3-ultima-pagina"></script>
 <script src="./relatorios-universal.js?v=20261202-botoes-padrao"></script>
 <script src="./filtros-ui.js?v=4"></script>
 <script src="./estoque-pro.js?v=20261110-competencia"></script>
@@ -10371,7 +10385,7 @@ style="width:100%; height:400px; border:none;">
 <script src="./editar-rolar.js?v=20261202-edicao-silenciosa"></script>
 <script src="./civ-competencia.js?v=20261009-1"></script>
 <script src="./competencia-despesas.js?v=20261110-compacta"></script>
-<script src="./licenciamento.js?v=6-previa-por-registro"></script>
+<script src="./licenciamento.js?v=7-ordem-de-cadastro"></script>
 <script src="./custos-frota.js?v=20261209-previa-por-registro"></script>
 <script src="./exclusao-vinculada.js?v=5-seguros"></script>
 <script src="./pneus-veiculos.js?v=2-cadastro-em-uso"></script>

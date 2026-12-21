@@ -126,7 +126,7 @@
   }
 
   window.proPaginar = function (tbodyId, destino) {
-    pagina[tbodyId] = destino;
+    pagina[tbodyId] = destino === "ultima" ? Infinity : destino;
     render(tbodyId);
   };
 
