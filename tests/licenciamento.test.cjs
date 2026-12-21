@@ -330,3 +330,57 @@ test('concilia TRP-2H05 e TRO-4E59 em qualquer ordem de leitura, sem reabrir ite
     assert.equal(api.situacaoPreLicenciamento(db.licenciamento[3]), 'confirmado');
   }
 });
+
+test('restaura descarte direto ou de cadastro antigo sem gravar custos nem duplicar prévias', async () => {
+  const ler = nome => fs.readFileSync(path.join(__dirname, '..', nome), 'utf8');
+  const html = ler('index.html');
+  const db = { licenciamento: ['TRP-2H05', 'TRO-4E59', 'ABC-1D23'].map((lveiculo, i) => {
+    const x = dados({ lveiculo, id: 'lic-' + i });
+    assert.equal(modulo().preparar(x, null), '');
+    return x;
+  }), preLancamentos: [], custos: [] };
+  const [direto, antigo, bloqueado] = db.licenciamento;
+  db.preLancamentos = [direto, antigo, bloqueado].map((x, i) => ({
+    id: 'pre-antigo-' + i, origemChave: i === 1 ? 'licenciamento:removido' : 'licenciamento:' + x.id,
+    origemModulo: 'licenciamento', situacaoPre: 'descartado', veiculo: x.lveiculo.replace('-', ''),
+    data: x.lvencimento, valor: x.lvalor,
+  }));
+  const remoto = { ...db, custos: [{ categoria: 'IPVA / Licenciamento', veiculo: bloqueado.lveiculo, data: bloqueado.lvencimento, valor: bloqueado.lvalor }] };
+  const gravacoes = [], avisos = [];
+  const window = { db, fmModuloCarregado: () => true, confirm: () => true, alert: aviso => avisos.push(aviso),
+    FMCustosBanco: { lerTransacao: async () => ({ lista: remoto.custos }) } };
+  const { api: tela, campo } = formulario(window);
+  const context = vm.createContext({ db, window, auth: { currentUser: {} }, console, fmFilaLer: () => [],
+    document: { readyState: 'loading', addEventListener() {}, getElementById: campo },
+    dbCloud: { collection: () => ({ doc: mod => mod }), runTransaction: async executar => executar({
+      get: async mod => ({ exists: true, data: () => ({ dados: remoto[mod] }) }),
+      set: (mod, payload) => { gravacoes.push(mod); remoto[mod] = db[mod] = payload.dados; },
+    }) },
+  });
+  const inicio = html.indexOf('window.fmGravarRestauracaoPreLicenciamento =');
+  vm.runInContext(html.slice(inicio, html.indexOf('// Reverte somente o par', inicio)), context);
+  vm.runInContext(ler('competencia-despesas.js'), context);
+  vm.runInContext(ler('custos-frota.js'), context);
+  const api = window.FMCustosAPI;
+  tela.render();
+  const linhas = campo('listaLicenciamento').innerHTML;
+  assert.match(linhas, /class="l-pre-acao" data-l-pre="0"[^>]*aria-label="Restaurar pré-lançamento">Restaurar prévia<\/button>/);
+  assert.match(linhas, /class="l-pre-acao" data-l-pre="2"[^>]*aria-label="Ver pré-lançamento">Ver prévia<\/button>/);
+  await tela.abrirPreLancamento(0);
+  assert.match(avisos[0], /Pré-lançamento restaurado/);
+  assert.equal(api.situacaoPreLicenciamento(direto), 'pendente');
+  remoto.licenciamento = db.licenciamento.concat({ ...antigo, id: 'lic-duplicado' });
+  assert.equal(await api.restaurarPreLicenciamento(antigo), 'conflito');
+  assert.deepEqual(gravacoes, ['preLancamentos']);
+  remoto.licenciamento = db.licenciamento;
+  assert.equal(await api.restaurarPreLicenciamento(antigo), 'restaurado');
+  assert.equal(await api.restaurarPreLicenciamento(antigo), 'pendente');
+  assert.equal(await api.restaurarPreLicenciamento(bloqueado), 'confirmado');
+  assert.deepEqual(gravacoes, ['preLancamentos', 'preLancamentos']);
+  assert.equal(db.preLancamentos.length, 3);
+  assert.equal(db.custos.length, 0);
+  const preAntigo = db.preLancamentos.find(x => x.origemChave === 'licenciamento:' + antigo.id);
+  assert.equal(preAntigo.competencia, antigo.lcompetencia);
+  assert.equal(preAntigo.parcelas, antigo.lmeses);
+  assert.equal(preAntigo.valor, antigo.lvalor);
+});

@@ -112,24 +112,57 @@
   let salvamentoAtual = 0, ultimoRegistroId = null, registroAcompanhado = null;
   function atualizarSituacaoPre() {
     const aviso = el('lStatusPreLancamento'), atalho = el('lAbrirPreLancamento');
-    if (!aviso || !atalho) return;
-    const situacao = registroAcompanhado && (root.FMCustosAPI?.situacaoPreLicenciamento?.(registroAcompanhado) || 'aguardando');
-    aviso.textContent = ({
+    const api = root.FMCustosAPI;
+    const situacao = registroAcompanhado && (api?.situacaoPreLicenciamento?.(registroAcompanhado) || 'aguardando');
+    if (aviso) aviso.textContent = ({
       aguardando: 'Pré-lançamento: aguardando a sincronização com a Gestão da Frota.',
       pendente: 'Pré-lançamento disponível para conferência.',
-      confirmado: 'O pré-lançamento já foi confirmado em Lançamentos.',
-      descartado: 'O pré-lançamento foi descartado e não será recriado.',
+      confirmado: 'O custo deste licenciamento já consta em Lançamentos.',
+      descartado: 'O pré-lançamento foi descartado. Você pode restaurá-lo para conferência.',
       indisponivel: 'Não há pré-lançamento pendente para este licenciamento.'
     })[situacao] || '';
-    atalho.hidden = situacao !== 'pendente';
+    if (atalho) {
+      atalho.hidden = situacao !== 'pendente' && situacao !== 'descartado';
+      configurarAtalhoPre(atalho, situacao);
+    }
+    el('listaLicenciamento')?.querySelectorAll?.('[data-l-pre]').forEach(botao => {
+      const registro = lista()[Number(botao.dataset.lPre)];
+      if (registro) configurarAtalhoPre(botao, api?.situacaoPreLicenciamento?.(registro));
+    });
   }
-  function abrirPreLancamento(indice) {
+  function configurarAtalhoPre(botao, situacao) {
+    const restaurar = situacao === 'descartado';
+    const rotulo = restaurar ? 'Restaurar pré-lançamento' : 'Ver pré-lançamento';
+    botao.textContent = botao.id === 'lAbrirPreLancamento' ? rotulo : restaurar ? 'Restaurar prévia' : 'Ver prévia';
+    botao.setAttribute?.('aria-label', rotulo);
+    botao.title = rotulo;
+  }
+  async function abrirPreLancamento(indice, botao) {
     const registro = Number.isInteger(indice) ? lista()[indice] : registroAcompanhado;
     if (!registro) return;
     const api = root.FMCustosAPI;
     const situacao = api?.situacaoPreLicenciamento?.(registro);
-    if (situacao === 'pendente') api.abrirPreLicenciamento(registro);
-    else root.alert(({ confirmado: 'Este pré-lançamento já foi confirmado em Lançamentos.', descartado: 'Este pré-lançamento foi descartado.', indisponivel: 'Este registro não gera pré-lançamento.' })[situacao] || 'O pré-lançamento ainda está aguardando sincronização. Não cadastre novamente.');
+    if (situacao === 'pendente') return api.abrirPreLicenciamento(registro);
+    if (situacao !== 'descartado') {
+      root.alert(({ confirmado: 'O custo deste licenciamento já consta em Lançamentos.', indisponivel: 'Este registro não gera pré-lançamento.' })[situacao] || 'O pré-lançamento ainda está aguardando sincronização. Não cadastre novamente.');
+      return;
+    }
+    if (!root.confirm(`Restaurar o pré-lançamento de ${registro.lveiculo}? Ele voltará para conferência. Nenhum custo será lançado agora.`)) return;
+    if (botao) botao.disabled = true;
+    try {
+      const retorno = await api.restaurarPreLicenciamento(registro);
+      atualizarSituacaoPre();
+      root.alert(({
+        restaurado: 'Pré-lançamento restaurado. Confira em Gestão da Frota → Lançamentos → Pré-lançamentos.',
+        pendente: 'Este pré-lançamento já está disponível para conferência.',
+        confirmado: 'O custo deste licenciamento já consta em Lançamentos. Nada foi alterado.',
+        conflito: 'Há outro licenciamento ou pré-lançamento vinculado. Nada foi alterado para evitar duplicidade.',
+        ocupado: 'Aguarde a sincronização antes de restaurar o pré-lançamento.',
+        indisponivel: 'Esta prévia não está mais disponível para restauração. Atualize a página e confira o registro.'
+      })[retorno] || 'Não foi possível confirmar a restauração no banco. Tente novamente.');
+    } finally {
+      if (botao) botao.disabled = false;
+    }
   }
   function aposSalvar(registro) {
     ultimoRegistroId = identidade(registro);
@@ -236,8 +269,10 @@
       if (v.antigo) antigos += v.total;
       if (p) veiculos.add(p);
       const venc = typeof formatarVencimento === 'function' ? formatarVencimento(x.lvencimento) : esc(x.lvencimento);
-      const atalho = v.total > 0 ? ` <button type="button" class="btn-edit" onclick="FMLicenciamento.abrirPreLancamento(${i})">Ver pré-lançamento</button>` : '';
-      return `<tr><td>${esc(x.lveiculo || '—')}</td><td>${esc(ano(x) || '—')}</td><td>${venc}</td><td>${compBR(competencia(x))}</td><td>${v.antigo ? '—' : brl(v.ipva)}</td><td>${v.antigo ? '—' : brl(v.taxa)}</td><td><strong>${brl(v.total)}</strong></td><td>${esc(meses(x))}</td><td><button type="button" class="btn-edit" aria-label="Editar Licenciamento" onclick="editar('licenciamento',${i})">✎</button> <button type="button" class="btn-del" aria-label="Excluir Licenciamento" onclick="deletar('licenciamento',${i})">✕</button>${atalho}</td></tr>`;
+      const restaurar = v.total > 0 && root.FMCustosAPI?.situacaoPreLicenciamento?.(x) === 'descartado';
+      const rotulo = restaurar ? 'Restaurar pré-lançamento' : 'Ver pré-lançamento';
+      const atalho = v.total > 0 ? `<button type="button" class="l-pre-acao" data-l-pre="${i}" onclick="FMLicenciamento.abrirPreLancamento(${i}, this)" title="${rotulo}" aria-label="${rotulo}">${restaurar ? 'Restaurar prévia' : 'Ver prévia'}</button>` : '';
+      return `<tr><td>${esc(x.lveiculo || '—')}</td><td>${esc(ano(x) || '—')}</td><td>${venc}</td><td>${compBR(competencia(x))}</td><td>${v.antigo ? '—' : brl(v.ipva)}</td><td>${v.antigo ? '—' : brl(v.taxa)}</td><td><strong>${brl(v.total)}</strong></td><td>${esc(meses(x))}</td><td><div class="l-acoes"><button type="button" class="btn-edit" aria-label="Editar Licenciamento" onclick="editar('licenciamento',${i})">✎</button><button type="button" class="btn-del" aria-label="Excluir Licenciamento" onclick="deletar('licenciamento',${i})">✕</button>${atalho}</div></td></tr>`;
     }).join('') || '<tr data-pro-vazio="1"><td colspan="9">Nenhum Licenciamento Encontrado.</td></tr>';
     el('lTotalIPVA').textContent = brl(ipva);
     el('lTotalTaxas').textContent = brl(taxa);

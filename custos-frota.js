@@ -35,7 +35,7 @@ function competenciaAtual(){var d=new Date();return d.getFullYear()+'-'+String(d
 function idRegistroOrigem(mod,x){return x.id||x._id||x._rid||x._fid||x.uid||x._origemUid||(mod==='licenciamento'&&x.codigo)}
 var fmOrigemUidPendentes={};function origemId(mod,x,i){if(x&&typeof x==='object'&&!idRegistroOrigem(mod,x)){x._origemUid='org-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,9);fmOrigemUidPendentes[mod]=true}return mod+':'+String(idRegistroOrigem(mod,x)||i)}function fmSalvarOrigemUids(){var mods=Object.keys(fmOrigemUidPendentes);if(!mods.length)return;fmOrigemUidPendentes={};setTimeout(function(){try{if(typeof salvarNuvem==='function')salvarNuvem(mods.filter(function(m){return typeof db!=='undefined'&&Array.isArray(db[m])}))}catch(e){console.warn('Codigo de origem',e)}},1500)}
 function categoriaManutencao(x){if(x.morigem==='estoque'&&(x.mpneuid||arr('estoque').some(function(e){return e.eid===x.mestoqueid&&e.epneuid})))return 'Pneus / Recapagem';return window.FMManutencaoTipos.categoria(x)}
-function candidatosPreLancamento(apenasModulo){var out=[];function add(mod,x,i,cfg){if(x.fmPreLancamentoExcluido)return;var valor=num(cfg.valor(x)),dt=data(cfg.data(x)),chave=origemId(mod,x,i),parcelas=cfg.parcelas?Math.max(1,Math.floor(num(cfg.parcelas(x)))||1):1;if(valor<=0||!dt)return;out.push({id:'pre-'+chave.replace(/[^a-zA-Z0-9_-]/g,'-'),origemChave:chave,origemModulo:mod,origemNome:cfg.nome,origemRegistroId:String(x.id||x._id||x._rid||x._fid||x.uid||x._origemUid||i),digitalOrigem:mod+'|'+dt+'|'+normalizarPlaca(cfg.veiculo(x)||'')+'|'+valor.toFixed(2)+(mod==='manutencoes'&&x.morigem==='estoque'&&x.mestoqueid?'|est:'+x.mestoqueid:''),data:dt,competencia:window.FMCompetenciaDespesas.competencia(mod,x,dt),competenciaManual:!!window.FMCompetenciaDespesas.manual(mod,x),veiculo:cfg.veiculo(x)||'',motorista:cfg.motorista?cfg.motorista(x)||'':veiculoMotorista(cfg.veiculo(x)),categoria:typeof cfg.categoria==='function'?cfg.categoria(x):cfg.categoria,tipo:cfg.tipo||CATS[typeof cfg.categoria==='function'?cfg.categoria(x):cfg.categoria]||'variavel',descricao:cfg.descricao(x),valor:valor,parcelas:parcelas,status:'Pendente',rateio:'nao',situacaoPre:'pendente',atualizadoEm:new Date().toISOString()})}
+function candidatosPreLancamento(apenasModulo,registros){var out=[];function add(mod,x,i,cfg){if(x.fmPreLancamentoExcluido)return;var valor=num(cfg.valor(x)),dt=data(cfg.data(x)),chave=origemId(mod,x,i),parcelas=cfg.parcelas?Math.max(1,Math.floor(num(cfg.parcelas(x)))||1):1;if(valor<=0||!dt)return;out.push({id:'pre-'+chave.replace(/[^a-zA-Z0-9_-]/g,'-'),origemChave:chave,origemModulo:mod,origemNome:cfg.nome,origemRegistroId:String(x.id||x._id||x._rid||x._fid||x.uid||x._origemUid||i),digitalOrigem:mod+'|'+dt+'|'+normalizarPlaca(cfg.veiculo(x)||'')+'|'+valor.toFixed(2)+(mod==='manutencoes'&&x.morigem==='estoque'&&x.mestoqueid?'|est:'+x.mestoqueid:''),data:dt,competencia:window.FMCompetenciaDespesas.competencia(mod,x,dt),competenciaManual:!!window.FMCompetenciaDespesas.manual(mod,x),veiculo:cfg.veiculo(x)||'',motorista:cfg.motorista?cfg.motorista(x)||'':veiculoMotorista(cfg.veiculo(x)),categoria:typeof cfg.categoria==='function'?cfg.categoria(x):cfg.categoria,tipo:cfg.tipo||CATS[typeof cfg.categoria==='function'?cfg.categoria(x):cfg.categoria]||'variavel',descricao:cfg.descricao(x),valor:valor,parcelas:parcelas,status:'Pendente',rateio:'nao',situacaoPre:'pendente',atualizadoEm:new Date().toISOString()})}
  var specs={
   combustivel:{nome:'Combustível',veiculo:function(x){return x.cveiculo},data:function(x){return x.cdata},valor:function(x){return num(x.ctotal)||num(x.clitros)*num(x.cvalorlitro)},categoria:'Combustível',descricao:function(x){return 'Abastecimento'+(x.ctipo?' — '+x.ctipo:'')+(x.cposto?' — '+x.cposto:'')}},
   manutencoes:{nome:'Manutenções',veiculo:function(x){return x.mveiculo},data:function(x){return x.mdata},valor:function(x){return num(x.mtotalnf)||num(x.mvalor)+num(x.mvalornfse)},parcelas:function(x){return x.mpagamento==='parcelado'?x.mparcelas:1},categoria:categoriaManutencao,descricao:function(x){return x.mservico||'Manutenção do veículo'}},
@@ -46,7 +46,7 @@ function candidatosPreLancamento(apenasModulo){var out=[];function add(mod,x,i,c
   diarias:{nome:'Diárias',veiculo:function(x){return x.diveiculo||''},motorista:function(x){return x.dimotorista},data:function(x){return x.didata},valor:function(x){return x.divalor},categoria:'Diárias / Adicionais',descricao:function(x){return 'Diária'+(x.dicoleta?' — coleta/entrega '+x.dicoleta:'')}},
   revisoes:{nome:'Revisões KM',veiculo:function(x){return x.rveiculo},data:function(x){return x.rdata||x.rdatarealizada},valor:function(x){return x.rvalor},categoria:'Manutenção preventiva',descricao:function(x){return x.rservico||x.rtipo||'Revisão por quilometragem'}}
  };
- Object.keys(specs).forEach(function(mod){if(apenasModulo&&mod!==apenasModulo)return;if(window.fmModuloCarregado&& !window.fmModuloCarregado(mod))return;arr(mod).forEach(function(x,i){if(!specs[mod].ignorar||!specs[mod].ignorar(x))add(mod,x,i,specs[mod])})});return out}
+ Object.keys(specs).forEach(function(mod){if(apenasModulo&&mod!==apenasModulo)return;if(window.fmModuloCarregado&& !window.fmModuloCarregado(mod))return;(registros||arr(mod)).forEach(function(x,i){if(!specs[mod].ignorar||!specs[mod].ignorar(x))add(mod,x,i,specs[mod])})});return out}
 function moduloPronto(mod){return typeof window.fmModuloCarregado!=='function'?true:!!window.fmModuloCarregado(mod)}
 // O banco e a unica fonte. Sem a leitura confirmada de preLancamentos e custos,
 // recriar candidatos gera copias novas dos itens ja confirmados: eles voltam a
@@ -91,24 +91,62 @@ function preLicenciamentoPronto(){return prePronto()&&moduloPronto('licenciament
 function preLicenciamentoChave(x){var id=idRegistroOrigem('licenciamento',x);return id?'licenciamento:'+id:''}
 function preLicenciamentoDigital(x){return 'licenciamento|'+data(x.data)+'|'+normalizarPlaca(x.veiculo)+'|'+num(x.valor).toFixed(2)}
 function correspondePreLicenciamento(item,origem){
- return item.origemChave===origem.origemChave||(item.origemModulo==='licenciamento'&&
+ return !!(origem.origemChave&&item.origemChave===origem.origemChave)||(item.origemModulo==='licenciamento'&&
   (item.digitalOrigem===origem.digitalOrigem||preLicenciamentoDigital(item)===origem.digitalOrigem));
+}
+function preLicenciamentoOrigem(registro){
+ var valor=num(registro.lvalor),dt=data(registro.lvencimento);
+ if(registro.fmPreLancamentoExcluido||valor<=0||!dt||!normalizarPlaca(registro.lveiculo))return null;
+ return {origemChave:preLicenciamentoChave(registro),digitalOrigem:preLicenciamentoDigital({data:dt,veiculo:registro.lveiculo,valor:valor})};
+}
+function preLicenciamentoEncerrado(item){return item.situacaoPre==='descartado'||item.fmOrigemExcluida}
+function custoLicenciamentoExiste(custo,origem){
+ return correspondePreLicenciamento(custo,origem)||(custo.categoria==='IPVA / Licenciamento'&&preLicenciamentoDigital(custo)===origem.digitalOrigem);
 }
 function situacaoPreLicenciamento(registro){
  if(!preLicenciamentoPronto())return 'aguardando';
- var chave=preLicenciamentoChave(registro),valor=num(registro.lvalor),dt=data(registro.lvencimento);
- if(registro.fmPreLancamentoExcluido||valor<=0||!dt)return 'indisponivel';
- var origem={origemChave:chave,digitalOrigem:preLicenciamentoDigital({data:dt,veiculo:registro.lveiculo,valor:valor})};
+ var origem=preLicenciamentoOrigem(registro);
+ if(!origem)return 'indisponivel';
  var corresponde=function(x){return correspondePreLicenciamento(x,origem)};
- if(arr('custos').some(corresponde)||arr('preLancamentos').some(function(x){return x.situacaoPre==='confirmado'&&corresponde(x)}))return 'confirmado';
- if(arr('preLancamentos').some(function(x){return (x.situacaoPre==='descartado'||x.fmOrigemExcluida)&&corresponde(x)}))return 'descartado';
- return prePendentes().some(function(x){return chave&&x.origemChave===chave})?'pendente':'aguardando';
+ if(arr('custos').some(function(x){return custoLicenciamentoExiste(x,origem)})||arr('preLancamentos').some(function(x){return x.situacaoPre==='confirmado'&&corresponde(x)}))return 'confirmado';
+ if(arr('preLancamentos').some(function(x){return preLicenciamentoEncerrado(x)&&corresponde(x)}))return 'descartado';
+ return prePendentes().some(function(x){return origem.origemChave&&x.origemChave===origem.origemChave})?'pendente':'aguardando';
+}
+var restaurandoPreLicenciamento=false;
+async function restaurarPreLicenciamento(registro){
+ if(!preLicenciamentoPronto()||restaurandoPreLicenciamento||confirmacaoPreEmAndamento||desfazendoConfirmacaoPre||salvarPreAgendado||window.fmSalvandoCorrecaoCusto||Date.now()<(window.fmIgnorarSnapshotConfirmacaoAte||0))return 'ocupado';
+ var origem=preLicenciamentoOrigem(registro);
+ if(!origem?.origemChave||typeof window.fmGravarRestauracaoPreLicenciamento!=='function')return 'indisponivel';
+ restaurandoPreLicenciamento=true;
+ try{
+  return await window.fmGravarRestauracaoPreLicenciamento(function(previas,custos,licenciamentos){
+   var atual=licenciamentos.find(function(x){return preLicenciamentoChave(x)===origem.origemChave});
+   var dados=atual&&preLicenciamentoOrigem(atual);
+   if(!dados||dados.digitalOrigem!==origem.digitalOrigem)return {situacao:'indisponivel'};
+   var corresponde=function(x){return correspondePreLicenciamento(x,dados)};
+   if(custos.some(function(x){return custoLicenciamentoExiste(x,dados)})||previas.some(function(x){return x.situacaoPre==='confirmado'&&corresponde(x)}))return {situacao:'confirmado'};
+   var relacionadas=previas.filter(corresponde);
+   if(relacionadas.some(function(x){return !preLicenciamentoEncerrado(x)&&x.origemChave!==dados.origemChave}))return {situacao:'conflito'};
+   var pendente=relacionadas.find(function(x){return !preLicenciamentoEncerrado(x)});
+   var descartadas=relacionadas.filter(preLicenciamentoEncerrado);
+   if(!descartadas.length)return {situacao:pendente?'pendente':'indisponivel'};
+   if(licenciamentos.some(function(l){
+    if(l===atual||l.fmPreLancamentoExcluido)return false;
+    var outra=preLicenciamentoOrigem(l),chave=preLicenciamentoChave(l);
+    return outra?.digitalOrigem===dados.digitalOrigem||!!(chave&&descartadas.some(function(x){return x.origemChave===chave}));
+   }))return {situacao:'conflito'};
+   var novo=pendente||candidatosPreLancamento('licenciamento',[atual])[0];
+   if(!novo||(!pendente&&previas.some(function(x){return x.id===novo.id&&!descartadas.includes(x)})))return {situacao:'conflito'};
+   return {situacao:'restaurado',preLancamentos:previas.filter(function(x){return !descartadas.includes(x)}).concat(pendente?[]:[novo])};
+  });
+ }catch(e){console.warn('Não foi possível restaurar o pré-lançamento de licenciamento.',e);return 'erro'}
+ finally{restaurandoPreLicenciamento=false}
 }
 function faltantesPreLicenciamento(candidatos,previas,custos){
  return candidatos.filter(function(x){
   return !previas.some(function(y){return y.origemChave===x.origemChave||
    ((y.situacaoPre==='confirmado'||y.situacaoPre==='descartado'||y.fmOrigemExcluida)&&correspondePreLicenciamento(y,x))})&&
-   !custos.some(function(y){return correspondePreLicenciamento(y,x)});
+   !custos.some(function(y){return custoLicenciamentoExiste(y,x)});
  });
 }
 var conciliandoPreLicenciamento=false, repetirPreLicenciamento=false, reagendarPreLicenciamento=null;
@@ -508,7 +546,7 @@ function categoriaChange(prefix){var cat=val(prefix+'Categoria'),e=document.getE
  function init(){var root=document.getElementById('custos');if(!root)return;migrarIds();sincronizarPreLancamentos();var cats='<option value="">Todas as categorias</option>'+Object.keys(CATS).map(function(k){return '<option value="'+esc(k)+'">'+esc(k)+'</option>'}).join('');document.getElementById('cusFiltroCategoria').innerHTML=cats;['cusCategoria','cusRecCategoria'].forEach(function(id){document.getElementById(id).innerHTML=cats.replace('<option value="">Todas as categorias</option>','<option value="">Selecione...</option>')});document.getElementById('cusFiltroInicio').value=mesInicio();document.getElementById('cusFiltroFim').value=mesFim();document.getElementById('cusData').value=hoje();document.getElementById('cusCompetencia').value=hoje().slice(0,7);document.getElementById('cusRecInicio').value=mesInicio();document.getElementById('cusPesInicio').value=mesInicio();document.getElementById('cusKmData').value=hoje();CAMPOS_FOLHA.map(function(c){return 'cusPes'+c[0]}).forEach(function(id){var el=document.getElementById(id);if(el)el.addEventListener('input',atualizarTotalFolha)});alternarParcelamento();atualizarTotalFolha();atualizarValorRec();render()}
 var prev=window.renderModulo;window.renderModulo=function(mod){if(mod==='custos'){if(Date.now()<(estado.renderCompletoBloqueadoAte||0)){renderPreLancamentos();return}render();return}return typeof prev==='function'?prev.apply(this,arguments):undefined};
  window.mudarPaginaGestao=function(chave,p){estado[chave]=p;render()};window.fmSincronizarPreLancamentos=sincronizarPreLancamentos;window.editarPreLancamento=editarPre;window.confirmarPreLancamento=confirmarPre;window.confirmarPreLancamentosSelecionados=confirmarSelecionados;window.selecionarPreLancamentos=selecionarPre;window.descartarPreLancamento=descartarPre;window.FMCustosAPI={filtrados:filtrados,filtros:filtros,kmPeriodo:kmPeriodo,todosBase:todosBase,brl:brl,num:num,veiculos:veiculosGestao};window.renderCustosFrota=render;window.filtrarCustosFrota=filtrarConsulta;window.limparFiltrosCustos=limparFiltros;window.salvarCustoFrota=salvarCusto;window.editarCustoFrota=editarCusto;window.excluirCustoFrota=excluirCusto;window.alterarStatusCustoFrota=alterarStatusCusto;window.limparCustoFrota=limparCusto;window.alternarParcelamentoFrota=alternarParcelamento;window.atualizarValorCustoRecorrente=atualizarValorRec;window.salvarCustoRecorrente=salvarRec;window.editarCustoRecorrente=editarRec;window.cancelarCustoRecorrente=cancelarRec;window.salvarCustoPessoal=salvarPessoal;window.atualizarTotalFolha=atualizarTotalFolha;window.cancelarCustoPessoal=limparPessoal;window.excluirCustoRecorrente=excluirRec;window.salvarQuilometragem=salvarKm;window.atualizarKmRegistro=atualizarKmRegistro;window.editarQuilometragem=editarKm;window.cancelarQuilometragem=cancelarKm;window.excluirQuilometragem=excluirKm;window.atualizarOdometroInicial=atualizarOdometroInicial;window.fmSincronizarKmVeiculo=sincronizarKmVeiculo;window.calcularQuilometragem=calcularKm;window.aplicarPeriodoCustos=periodo;window.trocarAbaCustos=trocarAba;window.exportarCustosFrota=exportar;window.custoCategoriaChange=categoriaChange;window.salvarImplemento=salvarImplemento;window.cancelarImplemento=limparImplemento;window.editarImplementoFrota=editarImplemento;window.excluirImplementoFrota=excluirImplemento;window.transferirImplementoFrota=transferirImplemento;window.calcularDepreciacaoImplemento=calcularImplemento;
-Object.assign(window.FMCustosAPI,{conciliarPreLicenciamento:conciliarPreLicenciamento,situacaoPreLicenciamento:situacaoPreLicenciamento,abrirPreLicenciamento:abrirPreLicenciamento});
+Object.assign(window.FMCustosAPI,{conciliarPreLicenciamento:conciliarPreLicenciamento,situacaoPreLicenciamento:situacaoPreLicenciamento,abrirPreLicenciamento:abrirPreLicenciamento,restaurarPreLicenciamento:restaurarPreLicenciamento});
 window.desfazerConfirmacaoPreLancamento=desfazerConfirmacaoPre;
 window.FMCustosAPI.comparativo=function(){return abaAtiva()==='analise'&&comparativo.dados?{total:comparativo.dados.total,placas:comparativo.dados.placas.slice()}:null};
 function iniciarGestaoFrota(){iniciarFiltroComparativo();init()}

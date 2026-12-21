@@ -717,6 +717,35 @@ label, .form-label {
 .btn-edit:hover { background: #eff6ff; border-color: #bfdbfe; color: var(--pro-accent); }
 .btn-del:hover { background: #fef2f2; border-color: #fecaca; color: #dc2626; }
 
+#listaLicenciamento .l-acoes {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: 5px;
+}
+#listaLicenciamento .l-pre-acao {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 80px;
+  height: 32px;
+  padding: 0 10px;
+  margin: 0;
+  border: 1px solid #bfdbfe;
+  border-radius: 7px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font: 600 .72rem/1 Inter, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#listaLicenciamento .l-pre-acao:hover:not(:disabled) { background: #dbeafe; }
+#listaLicenciamento .l-pre-acao:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+#listaLicenciamento .l-pre-acao:disabled { opacity: .65; cursor: wait; }
+
 /* Padrão de Editar/Excluir nas tabelas e na barra do Seguro principal.
    Saída de Veículos mantém seu próprio estilo. */
 td.fm-acoes-celula:not(#saidaVeiculos td) {
@@ -754,7 +783,7 @@ td.fm-acoes-celula .fm-acao-tabela + .fm-acao-tabela:not(#saidaVeiculos button) 
   margin-left: 6px !important;
 }
 /* Contêineres que já possuem gap não precisam de margem adicional. */
-td.fm-acoes-celula :is(.veiculos-acoes, .pneu-acoes-linha, .cus-history-actions, .fixos-actions) > .fm-acao-tabela + .fm-acao-tabela:not(#saidaVeiculos button) {
+td.fm-acoes-celula :is(.veiculos-acoes, .pneu-acoes-linha, .cus-history-actions, .fixos-actions, .l-acoes) > .fm-acao-tabela + .fm-acao-tabela:not(#saidaVeiculos button) {
   margin-left: 0 !important;
 }
 td.fm-acoes-celula :is(.cus-history-actions, .fixos-actions) {
