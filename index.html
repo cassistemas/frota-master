@@ -2590,20 +2590,46 @@ Limpar
         <div class="glass-container">
             <input type="hidden" id="l_idx">
             <div class="row g-3">
-                <div class="col-md-4"><select id="lveiculo" class="form-select"></select></div>
-                <div class="col-md-4"><input type="date" id="lvencimento" class="form-control"></div>
-                <div class="col-md-4"><input id="lvalor" class="form-control" placeholder="Valor R$" oninput="mascaraMoeda(this)"></div>
-                <div class="col-md-12 text-end">
-                    <button id="btn_cancel_licenciamento" class="btn btn-outline-secondary btn-cancelar" onclick="limparForm('licenciamento',['lveiculo','lvencimento','lvalor'],'l_idx')">Cancelar</button>
-                    <button class="btn btn-primary" onclick="salvar('licenciamento',['lveiculo','lvencimento','lvalor'],'l_idx')">Salvar</button>
+                <div class="col-sm-6 col-lg-3"><label for="lveiculo" class="form-label">Veículo</label><select id="lveiculo" class="form-select"></select></div>
+                <div class="col-sm-6 col-lg-3"><label for="lano" class="form-label">Ano De Referência</label><input id="lano" type="number" min="1900" max="9999" step="1" class="form-control" placeholder="Ano Do Vencimento"></div>
+                <div class="col-sm-6 col-lg-3"><label for="lvencimento" class="form-label">Data De Vencimento</label><input type="date" id="lvencimento" class="form-control"></div>
+                <div class="col-sm-6 col-lg-3"><label for="lcompetencia" class="form-label">Competência Inicial</label><input type="month" id="lcompetencia" class="form-control" aria-describedby="lcompetenciaAjuda"><small id="lcompetenciaAjuda" class="text-muted">Em Branco: Mês Do Vencimento.</small></div>
+                <div class="col-sm-6 col-lg-3"><label for="lipva" class="form-label">Valor Do IPVA</label><input id="lipva" class="form-control" inputmode="decimal" placeholder="R$ 0,00"></div>
+                <div class="col-sm-6 col-lg-3"><label for="ltaxa" class="form-label">Taxa De Licenciamento</label><input id="ltaxa" class="form-control" inputmode="decimal" placeholder="R$ 0,00"></div>
+                <div class="col-sm-6 col-lg-3"><label for="lvalor" class="form-label">Valor Total</label><input id="lvalor" class="form-control fw-bold" value="R$ 0,00" readonly><small id="lvalorHistorico" class="text-muted" hidden>Valor Antigo Sem Detalhamento.</small></div>
+                <div class="col-sm-6 col-lg-3"><label for="lmeses" class="form-label">Distribuição Em Meses</label><input id="lmeses" type="number" min="1" max="120" step="1" value="1" class="form-control"></div>
+                <div class="col-12">
+                    <details id="lprevia" class="border rounded p-3" hidden>
+                        <summary class="fw-semibold">Prévia Mês A Mês</summary>
+                        <div class="table-responsive mt-2" style="max-height: 16rem">
+                            <table class="table table-sm mb-0"><thead><tr><th>Competência</th><th class="text-end">Valor</th></tr></thead><tbody id="lpreviaLista"></tbody></table>
+                        </div>
+                    </details>
+                    <small class="text-muted d-block mt-2">A Distribuição Organiza Os Custos Por Competência. Não Altera O Vencimento Nem Parcela O Pagamento No Detran.</small>
+                    <small class="text-muted d-block mt-1">Ao Salvar, O Registro Vai Para Gestão Da Frota → Lançamentos → Pré-Lançamentos. O Valor Só Entra Nos Custos Após A Confirmação.</small>
+                </div>
+                <div class="col-12 d-flex flex-wrap justify-content-end gap-2">
+                    <button type="button" id="btn_cancel_licenciamento" class="btn btn-outline-secondary btn-cancelar" onclick="FMLicenciamento.limpar()">Cancelar</button>
+                    <button type="button" class="btn btn-primary" onclick="FMLicenciamento.salvar()">Salvar Licenciamento</button>
                 </div>
             </div>
         </div>
         <div class="glass-container">
-            <div class="d-flex justify-content-end mb-3">
-                <button class="btn-excel" onclick="exportarExcel('licenciamento')">📥 Exportar Excel</button>
+            <div class="row g-3 align-items-end mb-3">
+                <div class="col-sm-4"><label for="lFiltroAno" class="form-label">Ano De Referência</label><select id="lFiltroAno" class="form-select"><option value="">Todos Os Anos</option></select></div>
+                <div class="col-sm-4"><label for="lFiltroPlaca" class="form-label">Placa</label><select id="lFiltroPlaca" class="form-select"><option value="">Todas As Placas</option></select></div>
+                <div class="col-sm-4 d-flex justify-content-sm-end"><button class="btn-excel" onclick="exportarExcel('licenciamento')">📥 Exportar Excel</button></div>
             </div>
-            <table class="table"><thead><tr><th>Veículo</th><th>Vencimento</th><th>Valor</th><th>Ações</th></tr></thead><tbody id="listaLicenciamento"></tbody></table>
+            <div class="row g-2 mb-3" aria-live="polite">
+                <div class="col-6 col-lg-3"><div class="stat-card h-100"><h6>Total De IPVA</h6><strong id="lTotalIPVA">R$ 0,00</strong></div></div>
+                <div class="col-6 col-lg-3"><div class="stat-card h-100"><h6>Total De Taxas</h6><strong id="lTotalTaxas">R$ 0,00</strong></div></div>
+                <div class="col-6 col-lg-3"><div class="stat-card h-100"><h6>IPVA + Taxas</h6><strong id="lTotalGeral">R$ 0,00</strong></div></div>
+                <div class="col-6 col-lg-3"><div class="stat-card h-100"><h6>Veículos</h6><strong id="lTotalVeiculos">0</strong></div></div>
+            </div>
+            <p id="lResumoHistorico" class="small text-muted" hidden></p>
+            <div class="table-responsive">
+                <table class="table table-striped align-middle"><thead><tr><th>Veículo</th><th>Ano De Referência</th><th>Data De Vencimento</th><th>Competência Inicial</th><th>Valor Do IPVA</th><th>Taxa De Licenciamento</th><th>Valor Total</th><th>Meses</th><th>Ações</th></tr></thead><tbody id="listaLicenciamento"></tbody></table>
+            </div>
         </div>
     </div>
 
@@ -4478,7 +4504,7 @@ function salvar(mod, campos, idCampo, contexto){
         campos = window.FMCompetenciaDespesas.camposFormulario(mod, campos);
     }
     campos.forEach(c => obj[c] = document.getElementById(c).value);
-    if(window.FMCompetenciaDespesas && !window.FMCompetenciaDespesas.validar(mod, obj)) return false;
+    if(mod !== 'licenciamento' && window.FMCompetenciaDespesas && !window.FMCompetenciaDespesas.validar(mod, obj)) return false;
     if(importacaoCombustivel){
         if(idx !== '' || !window.FMCombustivelPlanilhaDados) return false;
         const d = window.FMCombustivelPlanilhaDados;
@@ -4492,6 +4518,11 @@ function salvar(mod, campos, idCampo, contexto){
     const cupomCombustivel = mod === 'combustivel' && contexto && contexto.combustivelCupom === true;
     if(cupomCombustivel) obj.ctotal = contexto.total;
     // Uma edição altera apenas os campos do formulário; IDs e vínculos permanecem.
+    if(mod === 'licenciamento'){
+        const anterior = idx === '' ? null : db[mod][Number(idx)];
+        const erro = window.FMLicenciamento.preparar(obj, anterior);
+        if(erro){ alert(erro); return false; }
+    }
     if(idx !== "" && db[mod] && db[mod][Number(idx)]){
         obj = Object.assign({}, db[mod][Number(idx)], obj);
     }
@@ -4918,6 +4949,7 @@ function limparForm(mod, campos, idCampo) {
     });
     const idx = document.getElementById(idCampo);
     if(idx) idx.value='';
+    if(mod === 'licenciamento' && window.FMLicenciamento) window.FMLicenciamento.aposLimpar();
 
     const btnCancel = document.getElementById('btn_cancel_' + mod);
 
@@ -4975,6 +5007,7 @@ function editar(mod,i){
     })
     if(mod === 'multas') fmPreencherCampoEdicao(document.getElementById('mucobrarmotorista'), item.mucobrarmotorista === 'Sim' ? 'Sim' : 'Não');
     document.getElementById(ID_MAP_INDEX[mod]).value=i;
+    if(mod === 'licenciamento' && window.FMLicenciamento) window.FMLicenciamento.aposEditar(item);
     if(mod === 'ferias'){
         if(!item.fediastotal && item.feinicio && item.fefim){
             document.getElementById('fediastotal').value = diasFeriasInclusive(item.feinicio, item.fefim);
@@ -6178,7 +6211,7 @@ document.getElementById('listaFerias').innerHTML =
 `).join('');
    
     if(window.FMSegurosFrota) window.FMSegurosFrota.render();
-    document.getElementById('listaLicenciamento').innerHTML = db.licenciamento.map((l,i)=>`<tr><td>${l.lveiculo}</td><td>${formatarVencimento(l.lvencimento)}</td><td><b>${l.lvalor}</b></td>${btnSet('licenciamento',i)}</tr>`).join('');
+    if(window.FMLicenciamento) window.FMLicenciamento.render();
     document.getElementById('listaTacografo').innerHTML = db.tacografo.map((t,i)=>{
         const periodoTexto = t.tperiodo && t.tperiodounidade ? `${t.tperiodo} ${t.tperiodounidade}` : '<span class="text-muted">---</span>';
         return `<tr>
@@ -9182,9 +9215,7 @@ ${btnSet('agendamentos', i)}
 
         if(modulo === 'licenciamento'){
             fmPreencher('lveiculo', fmSelectVeiculos());
-            fmLista('listaLicenciamento', (db.licenciamento || []).map((l,i)=>
-                `<tr><td>${l.lveiculo || '--'}</td><td>${formatarVencimento(l.lvencimento)}</td><td><b>${l.lvalor || 'R$ 0,00'}</b></td>${btnSet('licenciamento',i)}</tr>`
-            ).join(''));
+            window.FMLicenciamento.render();
             return true;
         }
 
@@ -10235,7 +10266,7 @@ style="width:100%; height:400px; border:none;">
 })();
 </script>
 <script src="./registro-usuario.js?v=5"></script>
-<script src="./paginacao-universal.js?v=1"></script>
+<script src="./paginacao-universal.js?v=2-licenciamento"></script>
 <script src="./relatorios-universal.js?v=20261202-botoes-padrao"></script>
 <script src="./filtros-ui.js?v=4"></script>
 <script src="./estoque-pro.js?v=20261110-competencia"></script>
@@ -10252,7 +10283,8 @@ style="width:100%; height:400px; border:none;">
 <script src="./editar-rolar.js?v=20261202-edicao-silenciosa"></script>
 <script src="./civ-competencia.js?v=20261009-1"></script>
 <script src="./competencia-despesas.js?v=20261110-compacta"></script>
-<script src="./custos-frota.js?v=20261208-diarias-encerradas"></script>
+<script src="./licenciamento.js?v=1"></script>
+<script src="./custos-frota.js?v=20261208-licenciamento"></script>
 <script src="./exclusao-vinculada.js?v=5-seguros"></script>
 <script src="./pneus-veiculos.js?v=2-cadastro-em-uso"></script>
 <script src="./resultado-veiculos.js?v=1"></script>

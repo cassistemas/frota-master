@@ -168,7 +168,7 @@
     ferias: "Programação de férias",
     multas: "Infrações e indicações",
     seguros: "Apólices e vigências",
-    licenciamento: "Licenciamento anual",
+    licenciamento: "IPVA E Licenciamento Anual",
     tacografo: "Aferições do tacógrafo",
     licencas: "CIV / CIPP",
     manutencoes: "Ordens e custos de manutenção",
