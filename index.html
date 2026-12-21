@@ -2611,7 +2611,7 @@ Limpar
                 </div>
                 <div class="col-12 d-flex flex-wrap justify-content-end gap-2">
                     <button type="button" id="btn_cancel_licenciamento" class="btn btn-outline-secondary btn-cancelar" onclick="FMLicenciamento.limpar()">Cancelar</button>
-                    <button type="button" id="btn_salvar_licenciamento" class="btn btn-primary" aria-describedby="lStatusSalvamento" onclick="FMLicenciamento.salvar()" disabled>Salvar Licenciamento</button>
+                    <button type="button" id="btn_salvar_licenciamento" class="btn btn-primary" aria-describedby="lStatusSalvamento" onclick="FMLicenciamento.salvar()" disabled>Adicionar Licenciamento</button>
                     <p id="lStatusSalvamento" class="small text-muted text-end w-100 mb-0" role="status">Carregando os dados de Licenciamento…</p>
     <p id="lStatusPreLancamento" class="small text-muted text-end w-100 mb-0" role="status"></p>
     <button type="button" id="lAbrirPreLancamento" class="btn btn-sm btn-outline-primary" onclick="FMLicenciamento.abrirPreLancamento(undefined, this)" hidden>Ver pré-lançamento</button>
@@ -4547,6 +4547,10 @@ function salvar(mod, campos, idCampo, contexto){
     let obj = {};
 
     let idx = document.getElementById(idCampo).value;
+    if(mod === 'licenciamento'){
+        idx = window.FMLicenciamento.indiceEmEdicao(idx);
+        if(idx === null){ alert('O licenciamento em edição não está mais disponível. Cancele a edição e confira a lista.'); return false; }
+    }
 
     const importacaoCombustivel = mod === 'combustivel' && contexto && contexto.combustivelPlanilha === true;
     if(window.FMCompetenciaDespesas && !importacaoCombustivel){
@@ -7403,6 +7407,10 @@ function fmTextoChave(v){
 // financeiros/estoque sem ID usam todos os campos, para não unir lançamentos reais.
 function fmChaveNegocio(mod, r){
     var n = fmTextoChave, dig = function(v){ return String(v || "").replace(/\D/g, ""); };
+    if(mod === 'licenciamento'){
+        var idLic = r.id || r._id || r._rid || r._fid || r.uid || r._origemUid || r.codigo;
+        if(idLic) return mod + '|id:' + String(idLic);
+    }
     if(mod === "preLancamentos" && (r.origemChave || r.id))
         return mod + "|origem:" + String(r.origemChave || r.id);
     var codigo = function(v){ return n(v).replace(/[^a-z0-9]/g, ""); };
@@ -7442,8 +7450,6 @@ function fmChaveNegocio(mod, r){
         }
         return mod + "|" + codigo(r.sveiculo) + "|" + r.svencimento + "|" + n(r.sseguradora);
     }
-    if(mod === "licenciamento" && codigo(r.lveiculo) && r.lvencimento)
-        return mod + "|" + codigo(r.lveiculo) + "|" + r.lvencimento;
     if(mod === "tacografo" && codigo(r.tveiculo) && r.tdataafericao)
         return mod + "|" + codigo(r.tveiculo) + "|" + r.tdataafericao;
     if(mod === "licencas" && codigo(r.leveiculo) && (n(r.numciv) || n(r.numcipp)))
@@ -7460,6 +7466,8 @@ function fmChaveNegocio(mod, r){
     if(mod === "detran" && (r.dtPlaca || r.dtRenavam)) return mod + "|" + codigo(r.dtPlaca || r.dtRenavam);
     if(mod === "fretes" && r.fredata && n(r.freorigem) && n(r.fredestino))
         return mod + "|" + r.fredata + "|" + n(r.freorigem) + "|" + n(r.fredestino) + "|" + n(r.frecarregamento) + "|" + n(r.freentrega);
+    if(mod === 'custos' && r.origemModulo === 'licenciamento' && (r.origemChave || r.origemRegistroId))
+        return mod + '|origem:' + String(r.origemChave || 'licenciamento:' + r.origemRegistroId);
     if(mod === "custos" && (r.assinaturaImportacao || (r.data && r.categoria)))
         return mod + "|" + (r.assinaturaImportacao
             ? "pedagio:" + n(r.assinaturaImportacao)
@@ -7515,7 +7523,9 @@ function fmDeduplicarLista(mod, lista, atribuirIds){
     var porId = {}, semId = [], removidos = 0;
     (Array.isArray(lista) ? lista : []).forEach(function(r){
         if(!r || typeof r !== "object") return;
-        var idEstavel = r._rid || r._fid || r.id || r.uid || r.codigo;
+        var idEstavel = mod === 'licenciamento'
+            ? (r.id || r._id || r._rid || r._fid || r.uid || r._origemUid || r.codigo)
+            : (r._rid || r._fid || r.id || r.uid || r.codigo);
         if(!idEstavel){ semId.push(r); return; }
         var chaveId = String(idEstavel);
         if(Object.prototype.hasOwnProperty.call(porId, chaveId)){
@@ -10361,8 +10371,8 @@ style="width:100%; height:400px; border:none;">
 <script src="./editar-rolar.js?v=20261202-edicao-silenciosa"></script>
 <script src="./civ-competencia.js?v=20261009-1"></script>
 <script src="./competencia-despesas.js?v=20261110-compacta"></script>
-<script src="./licenciamento.js?v=5-restaurar-previa"></script>
-<script src="./custos-frota.js?v=20261209-restaurar-previa"></script>
+<script src="./licenciamento.js?v=6-previa-por-registro"></script>
+<script src="./custos-frota.js?v=20261209-previa-por-registro"></script>
 <script src="./exclusao-vinculada.js?v=5-seguros"></script>
 <script src="./pneus-veiculos.js?v=2-cadastro-em-uso"></script>
 <script src="./resultado-veiculos.js?v=1"></script>

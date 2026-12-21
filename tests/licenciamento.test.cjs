@@ -243,6 +243,56 @@ test('salva duas placas pelo formulário e pelo escritor existente, sem duplicar
   assert.deepEqual(Array.from(db.preLancamentos, x => [x.origemChave, x.veiculo]), [
     ['licenciamento:lic-1', 'TRO4E59'], ['licenciamento:lic-2', 'TRP2H05'],
   ]);
+
+  // Mesma placa, ano, vencimento e valor: a prévia descartada não bloqueia o novo cadastro.
+  db.preLancamentos[0].situacaoPre = 'descartado';
+  preencher('TRO4E59');
+  campo('lcompetencia').value = '2027-01';
+  assert.equal(await api.salvar(), true);
+  window.fmSincronizarPreLancamentos();
+  assert.deepEqual(db.licenciamento.filter(x => x.lveiculo === 'TRO4E59').map(x => [x._rid, x.lano, x.lcompetencia, x.lvalor]), [
+    ['lic-1', '2027', '2026-12', 1300.03], ['lic-3', '2027', '2027-01', 1300.03],
+  ]);
+  assert.deepEqual(db.licenciamento.map(x => window.FMCustosAPI.situacaoPreLicenciamento(x)), ['descartado', 'pendente', 'pendente']);
+
+  preencher('TRO4E59');
+  campo('l_idx').value = '2';
+  api.aposEditar(db.licenciamento[2]);
+  // A releitura pode reordenar a lista enquanto o formulário está em edição.
+  db.licenciamento.reverse();
+  campo('ltaxa').value = 'R$ 200,02';
+  assert.equal(await api.salvar(), true);
+  db.licenciamento.reverse();
+  window.fmSincronizarPreLancamentos();
+  assert.deepEqual(db.licenciamento.map(x => [x._rid, x.lvalor]), [['lic-1', 1300.03], ['lic-2', 1300.03], ['lic-3', 1400.03]]);
+  assert.equal(db.preLancamentos.find(x => x.origemChave === 'licenciamento:lic-3').valor, 1400.03);
+});
+
+test('a releitura do banco preserva licenciamentos e custos idênticos com vínculos diferentes', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const trecho = (inicio, fim) => {
+    const de = html.indexOf(inicio), ate = html.indexOf(fim, de);
+    assert.ok(de >= 0 && ate > de);
+    return html.slice(de, ate);
+  };
+  const window = {};
+  const contexto = vm.createContext({ window });
+  vm.runInContext(trecho('function fmChaveRegistro(', 'function fmNovoRegistroId('), contexto);
+  vm.runInContext(trecho('function fmTextoChave(', 'window.fmConferirDuplicados ='), contexto);
+
+  const campos = { lveiculo: 'ABC1D23', lvencimento: '2027-03-12', lano: '2027', lcompetencia: '2027-03', lvalor: 1300.03 };
+  const primeiro = { ...campos, _rid: 'lic-1', _alteradoEm: '2027-01-01' };
+  const segundo = { ...campos, _rid: 'lic-2', _alteradoEm: '2027-01-01' };
+  const editado = { ...primeiro, lvalor: 1400.03, _alteradoEm: '2027-01-02' };
+  const { dados: registros } = window.fmDeduplicarLista('licenciamento', [primeiro, segundo, editado], true);
+  assert.deepEqual(Array.from(registros, x => [x._rid, x.lvalor]), [['lic-1', 1400.03], ['lic-2', 1300.03]]);
+
+  const custo = { origemModulo: 'licenciamento', data: campos.lvencimento, veiculo: campos.lveiculo, categoria: 'IPVA / Licenciamento', descricao: 'IPVA', valor: campos.lvalor };
+  const custos = window.fmDeduplicarLista('custos', [
+    { ...custo, id: 'custo-1', origemChave: 'licenciamento:lic-1' },
+    { ...custo, id: 'custo-2', origemChave: 'licenciamento:lic-2' },
+  ], false).dados;
+  assert.deepEqual(Array.from(custos, x => x.id), ['custo-1', 'custo-2']);
 });
 
 test('envia um único pré-lançamento e separa competência e vencimento após confirmar', () => {
@@ -280,6 +330,19 @@ test('envia um único pré-lançamento e separa competência e vencimento após 
   assert.equal(filtrar('competencia', '2027-01-01', '2027-01-31')[0].valor, 433.34);
   assert.equal(filtrar('caixa', '2027-01-01', '2027-01-31').length, 0);
   assert.equal(filtrar('caixa', '2027-03-12', '2027-03-12').reduce((soma, p) => soma + Math.round(p.valor * 100), 0), 130003);
+
+  const segundo = { ...x, id: 'lic-2', lcompetencia: '2027-01' };
+  db.licenciamento.push(segundo);
+  window.fmSincronizarPreLancamentos();
+  window.fmSincronizarPreLancamentos();
+  assert.equal(db.preLancamentos.length, 2);
+  assert.equal(window.FMCustosAPI.situacaoPreLicenciamento(segundo), 'pendente');
+  const pre2 = db.preLancamentos.find(p => p.origemChave === 'licenciamento:lic-2');
+  assert.equal(window.confirmarParaTeste(pre2.id, true).duplicado, false);
+  assert.equal(window.confirmarParaTeste(pre2.id, true).jaProcessado, true);
+  assert.deepEqual(db.custos.map(p => [p.origemChave, p.competencia]), [
+    ['licenciamento:lic-1', '2026-12'], ['licenciamento:lic-2', '2027-01'],
+  ]);
 });
 
 test('concilia TRP-2H05 e TRO-4E59 em qualquer ordem de leitura, sem reabrir itens encerrados', async () => {
@@ -340,6 +403,11 @@ test('restaura descarte direto ou de cadastro antigo sem gravar custos nem dupli
     return x;
   }), preLancamentos: [], custos: [] };
   const [direto, antigo, bloqueado] = db.licenciamento;
+  // Registros anteriores à separação por identidade ainda podem ter vínculos legados.
+  delete antigo.fmPreLicenciamentoPorRegistro;
+  delete bloqueado.fmPreLicenciamentoPorRegistro;
+  const novoDaMesmaPlaca = { ...direto, id: 'lic-novo' };
+  db.licenciamento.push(novoDaMesmaPlaca);
   db.preLancamentos = [direto, antigo, bloqueado].map((x, i) => ({
     id: 'pre-antigo-' + i, origemChave: i === 1 ? 'licenciamento:removido' : 'licenciamento:' + x.id,
     origemModulo: 'licenciamento', situacaoPre: 'descartado', veiculo: x.lveiculo.replace('-', ''),
@@ -365,10 +433,12 @@ test('restaura descarte direto ou de cadastro antigo sem gravar custos nem dupli
   tela.render();
   const linhas = campo('listaLicenciamento').innerHTML;
   assert.match(linhas, /class="l-pre-acao" data-l-pre="0"[^>]*aria-label="Restaurar pré-lançamento">Restaurar prévia<\/button>/);
-  assert.match(linhas, /class="l-pre-acao" data-l-pre="2"[^>]*aria-label="Ver pré-lançamento">Ver prévia<\/button>/);
+  // A tela ainda não recebeu o custo de índice 2; a transação deve detectá-lo no banco.
+  assert.match(linhas, /class="l-pre-acao" data-l-pre="2"[^>]*aria-label="Restaurar pré-lançamento">Restaurar prévia<\/button>/);
   await tela.abrirPreLancamento(0);
   assert.match(avisos[0], /Pré-lançamento restaurado/);
   assert.equal(api.situacaoPreLicenciamento(direto), 'pendente');
+  assert.equal(api.situacaoPreLicenciamento(novoDaMesmaPlaca), 'aguardando');
   remoto.licenciamento = db.licenciamento.concat({ ...antigo, id: 'lic-duplicado' });
   assert.equal(await api.restaurarPreLicenciamento(antigo), 'conflito');
   assert.deepEqual(gravacoes, ['preLancamentos']);
@@ -379,6 +449,8 @@ test('restaura descarte direto ou de cadastro antigo sem gravar custos nem dupli
   assert.deepEqual(gravacoes, ['preLancamentos', 'preLancamentos']);
   assert.equal(db.preLancamentos.length, 3);
   assert.equal(db.custos.length, 0);
+  assert.equal(remoto.custos.length, 1);
+  assert.equal(db.preLancamentos.find(x => x.id === 'pre-antigo-2').situacaoPre, 'descartado');
   const preAntigo = db.preLancamentos.find(x => x.origemChave === 'licenciamento:' + antigo.id);
   assert.equal(preAntigo.competencia, antigo.lcompetencia);
   assert.equal(preAntigo.parcelas, antigo.lmeses);

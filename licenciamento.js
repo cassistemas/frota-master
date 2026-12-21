@@ -57,10 +57,18 @@
     if (v.ipva < 0 || v.taxa < 0 || !Number.isSafeInteger(v.total) || (!v.antigo && v.total <= 0)) return 'Informe Valores Válidos Para O IPVA Ou A Taxa De Licenciamento.';
     if ((v.total > 0 && v.total < qtd) || (v.total > 0 && !distribuir(v.total, competencia(x), qtd).length)) return 'Reduza A Quantidade De Meses Ou Revise A Competência Inicial.';
     Object.assign(x, { lano: String(ref), lvalor: v.total / 100, lmeses: qtd, lipva: v.antigo ? null : v.ipva / 100, ltaxa: v.antigo ? null : v.taxa / 100 });
+    if (!anterior || anterior.fmPreLicenciamentoPorRegistro) x.fmPreLicenciamentoPorRegistro = true;
     return '';
   }
+  const identidade = registro => registro?.id || registro?._id || registro?._rid || registro?._fid || registro?.uid || registro?._origemUid || registro?.codigo;
+  let registroEmEdicao = null;
+  function indiceEmEdicao(indice) {
+    if (indice === '') return '';
+    const posicao = registroEmEdicao == null ? -1 : lista().findIndex(x => identidade(x) === registroEmEdicao);
+    return posicao < 0 ? null : String(posicao);
+  }
   function previa() {
-    const x = dadosForm(), idx = el('l_idx').value, v = calcular(x, idx === '' ? null : lista()[Number(idx)]);
+    const x = dadosForm(), idx = indiceEmEdicao(el('l_idx').value), v = calcular(x, idx === '' || idx == null ? null : lista()[Number(idx)]);
     const qtd = meses(x), valoresValidos = Number.isSafeInteger(v.total) && v.ipva >= 0 && v.taxa >= 0;
     const linhas = valoresValidos && v.total >= qtd ? distribuir(v.total, competencia(x), qtd) : [];
     el('lvalor').value = valoresValidos ? brl(v.total) : '—';
@@ -68,8 +76,16 @@
     el('lprevia').hidden = !linhas.length;
     el('lpreviaLista').innerHTML = linhas.map(p => `<tr><td>${compBR(p.mes)}</td><td class="text-end">${brl(p.centavos)}</td></tr>`).join('');
   }
-  function aposLimpar() { el('lmeses').value = '1'; el('lprevia').open = false; previa(); }
+  function aposLimpar() {
+    registroEmEdicao = null;
+    el('lmeses').value = '1';
+    el('lprevia').open = false;
+    atualizarBotao();
+    previa();
+  }
   function aposEditar(x) {
+    registroEmEdicao = identidade(x);
+    atualizarBotao();
     const v = valores(x);
     el('lano').value = x.lano || '';
     el('lipva').value = v.antigo ? '' : brl(v.ipva);
@@ -92,6 +108,7 @@
     const btn = el('btn_salvar_licenciamento');
     if (!btn) return;
     const carregado = pronto();
+    btn.textContent = el('l_idx')?.value ? 'Salvar Alterações' : 'Adicionar Licenciamento';
     btn.disabled = !carregado;
     if (!carregado) status('Carregando os dados de Licenciamento…');
     else if (salvamentoAtual === 0) status('');
@@ -108,7 +125,6 @@
     sel.innerHTML = html;
     sel.value = nova?.vplaca || atual || '';
   }
-  const identidade = registro => registro.id || registro._id || registro._rid || registro._fid || registro.uid || registro._origemUid || registro.codigo;
   let salvamentoAtual = 0, ultimoRegistroId = null, registroAcompanhado = null;
   function atualizarSituacaoPre() {
     const aviso = el('lStatusPreLancamento'), atalho = el('lAbrirPreLancamento');
@@ -119,6 +135,7 @@
       pendente: 'Pré-lançamento disponível para conferência.',
       confirmado: 'O custo deste licenciamento já consta em Lançamentos.',
       descartado: 'O pré-lançamento foi descartado. Você pode restaurá-lo para conferência.',
+      conflito: 'Não foi possível identificar a qual registro antigo esta prévia ou custo pertence. Nada foi alterado.',
       indisponivel: 'Não há pré-lançamento pendente para este licenciamento.'
     })[situacao] || '';
     if (atalho) {
@@ -144,10 +161,14 @@
     const situacao = api?.situacaoPreLicenciamento?.(registro);
     if (situacao === 'pendente') return api.abrirPreLicenciamento(registro);
     if (situacao !== 'descartado') {
-      root.alert(({ confirmado: 'O custo deste licenciamento já consta em Lançamentos.', indisponivel: 'Este registro não gera pré-lançamento.' })[situacao] || 'O pré-lançamento ainda está aguardando sincronização. Não cadastre novamente.');
+      root.alert(({
+        confirmado: 'O custo deste licenciamento já consta em Lançamentos.',
+        conflito: 'Não foi possível identificar a qual registro antigo esta prévia ou custo pertence. Nada foi alterado.',
+        indisponivel: 'Este registro não gera pré-lançamento.'
+      })[situacao] || 'A prévia deste registro ainda está aguardando sincronização.');
       return;
     }
-    if (!root.confirm(`Restaurar o pré-lançamento de ${registro.lveiculo}? Ele voltará para conferência. Nenhum custo será lançado agora.`)) return;
+    if (!root.confirm(`Restaurar o pré-lançamento de ${registro.lveiculo} — ano ${ano(registro) || '—'}, competência ${compBR(competencia(registro))}, total ${brl(valores(registro).total)}? Ele voltará para conferência. Nenhum custo será lançado agora.`)) return;
     if (botao) botao.disabled = true;
     try {
       const retorno = await api.restaurarPreLicenciamento(registro);
@@ -240,7 +261,7 @@
     atualizarBotao();
     previa();
   }
-  root.FMLicenciamento = { salvar, limpar, preparar, pronto, atualizarVeiculos, aposLimpar, aposEditar, aposSalvar, acompanharSalvamento, atualizarSituacaoPre, abrirPreLancamento, render, distribuir };
+  root.FMLicenciamento = { salvar, limpar, preparar, pronto, atualizarVeiculos, indiceEmEdicao, aposLimpar, aposEditar, aposSalvar, acompanharSalvamento, atualizarSituacaoPre, abrirPreLancamento, render, distribuir };
   if (root.document) document.addEventListener('DOMContentLoaded', ligar);
 
   function render() {
