@@ -4,12 +4,85 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function modulo() {
-  const window = {};
+function modulo(document) {
+  const window = { document };
   const fonte = fs.readFileSync(path.join(__dirname, '..', 'licenciamento.js'), 'utf8');
-  vm.runInNewContext(fonte, { window });
+  vm.runInNewContext(fonte, { window, document });
   return window.FMLicenciamento;
 }
+
+function formulario() {
+  const elementos = new Map();
+  const campo = id => {
+    if (!elementos.has(id)) {
+      const eventos = new Map();
+      elementos.set(id, {
+        value: '', selectionStart: 0, selectionEnd: 0,
+        addEventListener: (tipo, fn) => eventos.set(tipo, fn),
+        disparar: (tipo, evento) => eventos.get(tipo)?.(evento),
+        setSelectionRange(inicio, fim) { this.selectionStart = inicio; this.selectionEnd = fim; },
+      });
+    }
+    return elementos.get(id);
+  };
+  let ligar;
+  modulo({ getElementById: campo, addEventListener: (tipo, fn) => { if (tipo === 'DOMContentLoaded') ligar = fn; } });
+  ligar();
+
+  function inserir(id, texto, inputType = 'insertText') {
+    const input = campo(id);
+    const inicio = input.selectionStart, fim = input.selectionEnd;
+    input.value = input.value.slice(0, inicio) + texto + input.value.slice(fim);
+    input.setSelectionRange(inicio + texto.length, inicio + texto.length);
+    input.disparar('input', { inputType });
+  }
+  function colar(id, texto) {
+    let cancelado = false;
+    campo(id).disparar('paste', {
+      clipboardData: { getData: () => texto }, preventDefault: () => { cancelado = true; },
+    });
+    if (!cancelado) inserir(id, texto, 'insertFromPaste');
+  }
+  const valor = id => campo(id).value.replace(/\s/g, ' ');
+  return { campo, inserir, colar, valor };
+}
+
+test('formata IPVA e taxa a cada dígito e atualiza o total sem sair do campo', () => {
+  const { inserir, valor, campo } = formulario();
+  const exemplos = ['R$ 0,02', 'R$ 0,25', 'R$ 2,57', 'R$ 25,78', 'R$ 257,86'];
+  Array.from('25786').forEach((digito, i) => {
+    inserir('lipva', digito);
+    assert.equal(valor('lipva'), exemplos[i]);
+    assert.equal(valor('lvalor'), exemplos[i]);
+  });
+  for (const digito of '11409') inserir('ltaxa', digito);
+  assert.equal(valor('ltaxa'), 'R$ 114,09');
+  assert.equal(valor('lvalor'), 'R$ 371,95');
+
+  const ipva = campo('lipva');
+  const valoresAposApagar = ['R$ 25,78', 'R$ 2,57', 'R$ 0,25', 'R$ 0,02', ''];
+  const totaisAposApagar = ['R$ 139,87', 'R$ 116,66', 'R$ 114,34', 'R$ 114,11', 'R$ 114,09'];
+  valoresAposApagar.forEach((esperado, i) => {
+    const fim = ipva.value.length;
+    ipva.setSelectionRange(fim - 1, fim);
+    inserir('lipva', '', 'deleteContentBackward');
+    assert.equal(valor('lipva'), esperado);
+    assert.equal(valor('lvalor'), totaisAposApagar[i]);
+  });
+});
+
+test('aceita colagem em reais sem deslocar centavos e mantém a máscara para dígitos soltos', () => {
+  const { colar, valor } = formulario();
+  colar('lipva', 'R$ 1.234,56');
+  colar('ltaxa', '11409');
+  assert.equal(valor('lipva'), 'R$ 1.234,56');
+  assert.equal(valor('lvalor'), 'R$ 1.348,65');
+  colar('lipva', '257,8');
+  assert.equal(valor('lipva'), 'R$ 257,80');
+  assert.equal(valor('lvalor'), 'R$ 371,89');
+  colar('ltaxa', '-114,09');
+  assert.equal(valor('ltaxa'), 'R$ 114,09');
+});
 
 function dados(alteracoes) {
   return { lveiculo: 'ABC1D23', lvencimento: '2027-03-12', lcompetencia: '2026-12',

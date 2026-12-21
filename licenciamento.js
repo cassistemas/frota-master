@@ -79,14 +79,50 @@
   }
   function limpar() { root.limparForm('licenciamento', campos, 'l_idx'); }
   function salvar() { return root.salvar('licenciamento', campos, 'l_idx'); }
+  const camposMoeda = ['lipva', 'ltaxa'];
+  const somenteDigitos = valor => valor.replace(/\D/g, '');
+  function mascararMoeda(input, evento) {
+    const bruto = input.value, digitos = somenteDigitos(bruto);
+    if (!digitos || (evento.inputType?.startsWith('delete') && !/[1-9]/.test(digitos))) {
+      input.value = '';
+      return;
+    }
+    const aDireita = somenteDigitos(bruto.slice(input.selectionStart ?? bruto.length)).length;
+    const centavosTexto = digitos.replace(/^0+(?=\d)/, '').padStart(3, '0');
+    const reais = centavosTexto.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    const formatado = 'R$\u00a0' + reais + ',' + centavosTexto.slice(-2);
+    if (bruto === formatado) return;
+    input.value = formatado;
+    let posicao = formatado.length, restantes = aDireita;
+    while (restantes > 0 && posicao > 3) {
+      if (/\d/.test(formatado[--posicao])) restantes--;
+    }
+    if (evento.inputType !== 'deleteContentForward') {
+      while (posicao > 3 && /[.,]/.test(formatado[posicao - 1])) posicao--;
+    }
+    input.setSelectionRange(posicao, posicao);
+  }
   function ligar() {
     if (!el('lipva')) return;
-    campos.filter(id => id !== 'lvalor').forEach(id => el(id).addEventListener('input', previa));
-    ['lipva', 'ltaxa'].forEach(id => el(id).addEventListener('blur', () => {
-      const input = el(id), c = centavos(input.value);
-      if (input.value.trim() && Number.isSafeInteger(c)) input.value = brl(c);
-      previa();
-    }));
+    campos.filter(id => id !== 'lvalor').forEach(id => {
+      const input = el(id);
+      const monetario = camposMoeda.includes(id);
+      input.addEventListener('input', evento => {
+        if (monetario) mascararMoeda(input, evento);
+        previa();
+      });
+      if (!monetario) return;
+      input.addEventListener('paste', evento => {
+        const texto = evento.clipboardData?.getData('text').trim();
+        // Dígitos soltos passam pela máscara; valores em reais substituem o campo inteiro.
+        if (!texto || /^\d+$/.test(texto)) return;
+        evento.preventDefault();
+        const c = centavos(texto);
+        if (!Number.isSafeInteger(c) || c < 0) return;
+        input.value = brl(c);
+        previa();
+      });
+    });
     ['lFiltroAno', 'lFiltroPlaca'].forEach(id => el(id).addEventListener('change', () => {
       render();
       if (typeof root.proPaginar === 'function') root.proPaginar('listaLicenciamento', 1);
