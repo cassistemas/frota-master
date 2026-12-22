@@ -41,6 +41,9 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--azul2);b
 .st.Pendente{background:#fff4cc;color:#8a6100}.st.Aprovada{background:#dcfce7;color:#166534}.st.Recusada{background:#fee2e2;color:#991b1b}.st.Cancelada{background:#e5e7eb;color:#374151}
 .st.Em-uso{background:#ffedd5;color:#9a3412}.st.Em-aprovação,.st.Devolução-informada{background:#dbeafe;color:#1e3a8a}.st.Concluída{background:#e5e7eb;color:#111827}
 .link{background:none;border:0;color:#b91c1c;text-decoration:underline;padding:0;margin-top:8px;font-size:13px}
+.link[data-pedir]{cursor:pointer;padding:4px 8px;border-radius:6px}
+@media(hover:hover){.link[data-pedir]:hover{background:#fee2e2}}
+.link[data-pedir]:focus-visible{background:#fee2e2;outline:2px solid var(--perigo);outline-offset:2px}
 .hidden{display:none!important}
 .abas{display:flex;padding:4px;gap:4px;margin-bottom:14px;background:#ffffff26;border-radius:12px}
 .aba{flex:1;padding:10px;border:0;background:transparent;border-radius:9px;font-weight:600;font-size:14px;color:#fff}.aba.ativa{background:#fff;color:var(--azul)}
