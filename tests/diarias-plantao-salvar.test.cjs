@@ -41,6 +41,7 @@ function ambiente({nome = 'BRUNO PIRES GOMES', confirmar = true} = {}) {
     },
     console:{error() {}}
   };
+  contexto.FMDiariasPaginacao = require('../diarias-paginacao.js');
   vm.runInNewContext(script, contexto);
   contexto.FMPlantao.aba('plantao');
   const valores = {motorista:nome, data:'2026-11-07', tipo:'Sobreaviso', ocasiao:'Sábado', inicio:'00:00', fim:'23:59', valor:'', status:'Pendente'};
@@ -98,10 +99,18 @@ test('plantões já cadastrados mantêm a ordem de inclusão e o novo retroativo
   const idsNaPagina = () => Array.from(a.elementos.pa_lista.innerHTML.matchAll(/data-pa="editar" data-id="([^"]+)"/g), m => m[1]);
   assert.deepEqual(idsNaPagina(), dados.slice(0, 15).map(r => r._rid));
 
+  assert.match(a.elementos.pa_paginas.innerHTML, /data-pa="primeira" disabled/);
+  await a.acao({pa:'ultima'});
+  assert.match(a.elementos.pa_paginas.innerHTML, /PÁGINA 2 DE 2/);
+  assert.match(a.elementos.pa_paginas.innerHTML, /data-pa="ultima" disabled/);
+  assert.deepEqual(idsNaPagina(), dados.slice(15).map(r => r._rid));
+  await a.acao({pa:'primeira'});
+  assert.deepEqual(idsNaPagina(), dados.slice(0, 15).map(r => r._rid));
+
   a.mudarCampo('fIni', '2026-12-01');
   await a.salvar();
   assert.equal(dados.length, 31);
-  assert.match(a.elementos.pa_paginas.innerHTML, /Página 1 de 2 · 30 registro/);
+  assert.match(a.elementos.pa_paginas.innerHTML, /PÁGINA 1 DE 2/);
   assert.deepEqual(idsNaPagina(), dados.slice(0, 15).map(r => r._rid));
 
   a.mudarCampo('fIni', '');
@@ -117,7 +126,7 @@ test('plantões já cadastrados mantêm a ordem de inclusão e o novo retroativo
     a.elementos['pa_' + campo].value = valor;
   });
   await a.salvar();
-  assert.match(a.elementos.pa_paginas.innerHTML, /Página 3 de 3 · 31 registro/);
+  assert.match(a.elementos.pa_paginas.innerHTML, /PÁGINA 3 DE 3/);
   assert.deepEqual(idsNaPagina(), [dados[30]._rid]);
   assert.equal(dados[30].data, '2026-11-14');
 });
@@ -188,6 +197,20 @@ test('sem confirmação do banco informa pendência, não sucesso', async () => 
   await a.salvar();
   assert.equal(a.contexto.db.plantoes.length, 1);
   assert.match(a.elementos.pa_aviso.textContent, /fila de sincronização/);
+  assert.doesNotMatch(a.elementos.pa_aviso.textContent, /salvo e confirmado/);
+  assert.equal(a.elementos.pa_salvar.disabled, false);
+});
+
+test('recusa do banco não anuncia sucesso nem repete o envio', async () => {
+  const a = ambiente();
+  a.contexto.salvarNuvem = async (modulos, opcoes) => {
+    a.envios.push(Array.from(modulos));
+    opcoes.aoEstado('erro');
+    return false;
+  };
+  await a.salvar();
+  assert.deepEqual(a.envios, [['plantoes']]);
+  assert.match(a.elementos.pa_aviso.textContent, /O banco não confirmou/);
   assert.doesNotMatch(a.elementos.pa_aviso.textContent, /salvo e confirmado/);
   assert.equal(a.elementos.pa_salvar.disabled, false);
 });

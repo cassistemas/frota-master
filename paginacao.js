@@ -936,11 +936,16 @@ const dados = getDadosPaginadosCustom(
 
     }).join('');
 
-    renderPaginacaoCustom(
-    filtrados,
-    'diarias',
-    'paginacaoDiarias'
-);
+    const pager = window.FMDiariasPaginacao;
+    if (pager) {
+        const paginas = Math.max(1, Math.ceil(filtrados.length / PAGINACAO.itensPorPagina));
+        pager.montar(document.getElementById('paginacaoDiarias'), PAGINACAO.paginas.diarias || 1, paginas, destino => {
+            PAGINACAO.paginas.diarias = destino;
+            renderModulo('diarias');
+        });
+    } else {
+        renderPaginacaoCustom(filtrados, 'diarias', 'paginacaoDiarias');
+    }
 }
 
     if(modulo === 'fornecedores'){

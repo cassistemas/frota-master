@@ -3816,7 +3816,19 @@ function formatarDataBR(data){
 
 <script src="./manutencao-tipos.js?v=20261009-gerenciar"></script>
 <script src="./veiculos.js?v=3-ficha-na-placa"></script>
-<script src="./paginacao.js?v=20261208-ultima-pagina-multas"></script>
+<style>
+#diarias .fm-diarias-paginacao{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:.5rem;margin-top:.75rem;width:100%}
+#diarias .fm-diarias-paginacao-grupo{display:flex;gap:.4rem}
+#diarias .fm-diarias-paginacao-grupo:first-child{justify-content:flex-end}
+#diarias .fm-diarias-paginacao-grupo button{white-space:nowrap}
+#diarias .fm-diarias-paginacao-contador{font-weight:700;font-size:.78rem;white-space:nowrap;text-align:center;padding:.25rem .5rem}
+@media(max-width:600px){
+    #diarias .fm-diarias-paginacao{display:flex;justify-content:center;flex-wrap:wrap}
+    #diarias .fm-diarias-paginacao-contador{order:-1;flex-basis:100%}
+}
+</style>
+<script src="./diarias-paginacao.js?v=1"></script>
+<script src="./paginacao.js?v=20261209-diarias"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
@@ -4107,7 +4119,10 @@ function salvarNuvem(modulos, opcoes){
     // persistida separadamente e não participa dos cálculos antes da confirmação.
     var preLancamentosAlterados = false;
     var somenteSituacaoLicenciamento = opcoes?.somenteSituacaoLicenciamento === true;
-    var pularSincronizacaoPre = somenteSituacaoLicenciamento || window.fmPularSincronizacaoPreUmaVez === true;
+    // Plantões e feriados não geram pré-lançamentos. Uma falha na conciliação
+    // financeira não pode impedir nem invalidar a confirmação deste envio.
+    var somentePlantoes = Array.isArray(modulos) && modulos.length === 1 && modulos[0] === 'plantoes';
+    var pularSincronizacaoPre = somentePlantoes || somenteSituacaoLicenciamento || window.fmPularSincronizacaoPreUmaVez === true;
     window.fmPularSincronizacaoPreUmaVez = false;
     if(!pularSincronizacaoPre && typeof window.fmSincronizarPreLancamentos === "function"){
         preLancamentosAlterados = window.fmSincronizarPreLancamentos();
@@ -10372,10 +10387,10 @@ style="width:100%; height:400px; border:none;">
 <script src="./combustivel-foto.js?v=3-conferencia-ano-cupom"></script>
 <link rel="stylesheet" href="./combustivel-precos.css?v=1">
 <script src="./combustivel-precos.js?v=1"></script>
-<script src="./diarias-plantao.js?v=20261208-ordem-cadastro"></script>
+<script src="./diarias-plantao.js?v=20261209-salvar-paginar"></script>
 <script src="./diarias-mobilidade-exportacao.js?v=1"></script>
-<script src="./diarias-mobilidade.js?v=7-exportacao"></script>
-<script src="./diarias-terceiros.js?v=2-historico-custos"></script>
+<script src="./diarias-mobilidade.js?v=7-exportacao-paginacao"></script>
+<script src="./diarias-terceiros.js?v=2-historico-custos-paginacao"></script>
 <script src="./placas-layout.js?v=1"></script>
 
 <style>

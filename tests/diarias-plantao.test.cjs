@@ -103,9 +103,31 @@ test('consulta oferece botão Filtrar ao lado de Limpar filtros e títulos mant�
   assert.match(script, /<div class="col-12 d-flex flex-wrap gap-2"><button type="button" class="btn btn-primary" data-pa="filtrar">Filtrar<\/button><button type="button" class="btn btn-secondary" data-pa="limpar">Limpar filtros<\/button>/);
   assert.equal((script.match(/data-pa="filtrar"/g) || []).length, 1);
   const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
-  assert.match(html, /diarias-plantao\.js\?v=20261208-mobilidade/);
+  assert.match(html, /diarias-plantao\.js\?v=[^" ]+/);
   assert.match(script, /if \(a === 'filtrar'\) \{ pagina = 1; render\(\); return; \}/);
   assert.match(html, /id="diAbaFeriados"[^>]*>Feriados<\/button>/);
   assert.match(script, /\(edicao \? 'Editar ' : 'Novo '\) \+ \(feriados \? 'Feriado' : 'Plantão \/ Sobreaviso'\)/);
   assert.doesNotMatch(script, /(?:Novo|Editar) plantão \/ sobreaviso/);
+});
+
+test('grava plantões mesmo se a conciliação financeira estiver indisponível', async () => {
+  const vm = require('node:vm');
+  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+  const inicio = html.indexOf('function salvarNuvem(modulos, opcoes)');
+  const fim = html.indexOf('// Edicao pontual de um custo existente.', inicio);
+  assert.ok(inicio >= 0 && fim > inicio);
+  const gravados = [];
+  const contexto = {
+    window: {
+      fmModulosCarregados:{plantoes:true}, fmAssinaturasBanco:{},
+      fmSincronizarPreLancamentos() { throw new Error('Conciliação indisponível'); }
+    },
+    auth:{currentUser:{}}, db:{plantoes:[{_rid:'p1'}]},
+    dbCloud:{collection:() => ({doc:mod => ({set:async payload => { gravados.push([mod, payload.dados[0]._rid]); }})})},
+    fmFilaLer:() => [], fmFilaAdicionar() {}, fmFilaRemover() {},
+    fmAssinaturaModulo:JSON.stringify, statusNuvem() {}, setTimeout, clearTimeout
+  };
+  vm.runInNewContext(html.slice(inicio, fim), contexto);
+  assert.equal(await contexto.salvarNuvem(['plantoes']), true);
+  assert.deepEqual(gravados, [['plantoes', 'p1']]);
 });

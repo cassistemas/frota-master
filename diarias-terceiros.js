@@ -242,6 +242,7 @@
                 <div class="table-responsive" role="region" aria-label="Diárias de motoristas terceiros" tabindex="0">
                     <table class="table table-hover align-middle"><thead><tr>${['Motorista','Veículo','Início','Fim','Dias','Valor/dia','Total','Adiantamentos','Pagamento final','Saldo','Situação','Ações'].map(s => `<th scope="col">${s}</th>`).join('')}</tr></thead><tbody id="dt_lista"></tbody></table>
                 </div>
+                <div id="dt_paginas"></div>
             </div>`;
         painel().oninput = onInput;
         painel().onchange = onChange;
@@ -300,7 +301,18 @@
         const lista = pronto ? filtrados() : [];
         const totals = lista.reduce((t, {s}) => [t[0]+s.total,t[1]+s.adiantado,t[2]+s.final,t[3]+Math.max(s.saldo,0),t[4]+Math.max(-s.saldo,0)], [0,0,0,0,0]);
         campo('totais').textContent = pronto ? `${lista.length} lançamento(s) · Total ${brl(totals[0])} · Adiantamentos ${brl(totals[1])} · Pagamentos finais ${brl(totals[2])} · A pagar ${brl(totals[3])} · Pago a maior ${brl(totals[4])}` : '';
-        campo('lista').innerHTML = lista.length ? lista.map(item => {
+        const pager = root.FMDiariasPaginacao;
+        const barra = campo('paginas');
+        const chave = JSON.stringify([valor('busca'), valor('status')]);
+        const paginas = Math.max(1, Math.ceil(lista.length / (pager?.porPagina || 15)));
+        const pagina = barra?.chave === chave ? Math.min(barra.pagina || 1, paginas) : 1;
+        if (barra) {
+            barra.chave = chave;
+            barra.pagina = pagina;
+            pager?.montar(barra, pagina, paginas, destino => { barra.pagina = destino; render(); });
+        }
+        const visiveis = pager ? lista.slice((pagina - 1) * pager.porPagina, pagina * pager.porPagina) : lista;
+        campo('lista').innerHTML = visiveis.length ? visiveis.map(item => {
             const attrs = `data-dt-id="${esc(item.r.id)}"`;
             const olho = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
             return `<tr>${linha(item).map(c => `<td>${esc(c)}</td>`).join('')}<td><div class="d-flex flex-wrap gap-1">${botao(olho,'verHistorico','outline-secondary btn-sm',attrs + ' aria-label="Ver histórico de pagamentos" title="Ver histórico de pagamentos" aria-haspopup="dialog"')}${botao('Pagamentos','pagamentos','outline-primary btn-sm',attrs)}${botao('Editar','editar','outline-secondary btn-sm',attrs)}${botao('Excluir','excluir','outline-danger btn-sm',attrs + ' data-dt-gravar')}</div></td></tr>`;

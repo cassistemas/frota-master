@@ -191,7 +191,7 @@
         </dialog>
         <div class="table-responsive"><table class="table align-middle" data-sem-relatorio>
           <thead><tr><th>Motorista</th><th>Dias Trabalhados</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead><tbody id="mb_lista"></tbody>
-        </table></div></div>`;
+        </table></div><div id="mb_paginas"></div></div>`;
     el('mb_mes').addEventListener('change', trocarMes);
     el('mb_modo').addEventListener('change', atualizarModo);
     el('mb_data').addEventListener('input', renderPrevia);
@@ -369,7 +369,17 @@
     const rate = baseValor;
     const desligado = desativado(!pronto() || ocupado);
     el('mb_exportar_excel').disabled = el('mb_exportar_pdf').disabled = !pronto() || ocupado || erroLeitura || !visiveis.length;
-    el('mb_lista').innerHTML = visiveis.map(r => {
+    const pager = root.FMDiariasPaginacao;
+    const barra = el('mb_paginas');
+    const chave = JSON.stringify([mes, motorista, status, inicio, fim, dataForaDoMes]);
+    const paginas = Math.max(1, Math.ceil(visiveis.length / (pager?.porPagina || 15)));
+    const pagina = barra?.chave === chave ? Math.min(barra.pagina || 1, paginas) : 1;
+    if (barra) {
+      barra.chave = chave;
+      barra.pagina = pagina;
+      pager?.montar(barra, pagina, paginas, destino => { barra.pagina = destino; renderLista(registros); });
+    }
+    el('mb_lista').innerHTML = (pager ? visiveis.slice((pagina - 1) * pager.porPagina, pagina * pager.porPagina) : visiveis).map(r => {
       const id = esc(r._rid), ativo = ativa(r);
       const valorCentavos = valorDoLancamento(r, rate);
       const valor = valorCentavos == null ? 'Sem Valor Definido' : dinheiro(valorCentavos);

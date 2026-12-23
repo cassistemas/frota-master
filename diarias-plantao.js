@@ -202,14 +202,15 @@
     preencherSelect('pa_motorista', motoristas, 'Selecione o motorista');
     preencherSelect('pa_veiculo', (db.veiculos || []).filter(function (r) { return String(r.vstatus || '').toUpperCase() !== 'VENDIDO'; }).map(function (r) { return r.vplaca; }), 'Sem veículo');
     preencherSelect('pa_fMotorista', motoristas.concat(lista().filter(function (r) { return daAba(r, abaAtual); }).map(function (r) { return r.motorista; })), 'Todos os motoristas');
-    var registros = dados(), paginas = Math.max(1, Math.ceil(registros.length / 15));
+    var pager = root.FMDiariasPaginacao, porPagina = pager ? pager.porPagina : 15;
+    var registros = dados(), paginas = Math.max(1, Math.ceil(registros.length / porPagina));
     pagina = Math.min(Math.max(1, pagina), paginas);
     el('pa_totais').innerHTML = [['Lançamentos',registros.length], ['Pendente',moeda(total(registros.filter(function (r) { return r.status === 'Pendente'; })))], ['Enviadas RH',moeda(total(registros.filter(function (r) { return r.status === 'Enviadas RH'; })))], ['Pago',moeda(total(registros.filter(function (r) { return r.status === 'Pago'; })))], ['Total filtrado',moeda(total(registros))]].map(function (x) { return '<div class="col-12 col-sm-6 col-xl"><div class="stat-card"><h6>' + x[0] + '</h6><h4>' + esc(x[1]) + '</h4></div></div>'; }).join('');
-    el('pa_lista').innerHTML = registros.slice((pagina-1)*15, pagina*15).map(function (r) {
+    el('pa_lista').innerHTML = registros.slice((pagina-1)*porPagina, pagina*porPagina).map(function (r) {
       var i = lista().indexOf(r), horario = r.inicio ? r.inicio + ' – ' + r.fim + (r.fim < r.inicio ? ' (+1 dia)' : '') : 'Não informado';
       return '<tr data-modulo="plantoes" data-index="' + i + '">' + [r.motorista,dataBR(r.data),r.tipo + ' / ' + r.ocasiao + (r.ocasiao === 'Feriado' ? ' — ' + nomeFeriado(r) : ''),horario,r.veiculo || 'Sem veículo',moeda(r.valorCentavos)].map(function (v, coluna) { return '<td class="' + (coluna === 4 ? 'fm-celula-placa' : [1,3,5].indexOf(coluna) >= 0 ? 'fm-dado-curto' : 'fm-texto-flexivel') + '">' + esc(v) + '</td>'; }).join('') + '<td>' + statusLista(r) + '</td><td>' + esc(r.obs || '—') + '</td><td><div class="d-flex gap-2"><button type="button" class="btn btn-sm btn-outline-primary" data-pa="editar" data-id="' + esc(r._rid) + '" data-i="' + i + '">Editar</button><button type="button" class="btn btn-sm btn-outline-danger" data-pa="excluir" data-id="' + esc(r._rid) + '" data-i="' + i + '">Excluir</button></div></td></tr>';
     }).join('') || '<tr><td colspan="9">' + (pronto() ? 'Nenhum lançamento nos filtros selecionados.' : 'Aguardando carregamento dos dados…') + '</td></tr>';
-    el('pa_paginas').innerHTML = '<button type="button" class="btn btn-sm btn-outline-secondary" data-pa="anterior" ' + (pagina === 1 ? 'disabled' : '') + '>Anterior</button><span>Página ' + pagina + ' de ' + paginas + ' · ' + registros.length + ' registro(s)</span><button type="button" class="btn btn-sm btn-outline-secondary" data-pa="proxima" ' + (pagina === paginas ? 'disabled' : '') + '>Próxima</button>';
+    el('pa_paginas').innerHTML = pager ? pager.botoes(pagina, paginas, 'data-pa') : '';
     el('pa_salvar').disabled = ocupado || !pronto();
     pintarStatus(el('pa_status')); pintarStatus(el('pa_fStatus'));
     el('pa_status').disabled = ocupado;
@@ -260,28 +261,42 @@
     if (!mensagem && edicao && indice < 0) mensagem = 'Este registro foi removido. Cancele a edição e confira a lista.';
     if (mensagem) { aviso(mensagem); return; }
     var anterior = indice >= 0 ? lista()[indice] : null;
-    r = root.fmPrepararRegistro('plantoes', Object.assign({}, anterior || {}, r), anterior);
+    try { r = root.fmPrepararRegistro('plantoes', Object.assign({}, anterior || {}, r), anterior); }
+    catch (err) { console.error('Plantões:', err); aviso('Não foi possível preparar o lançamento. Os dados do formulário foram mantidos.'); return; }
     if (indice < 0) {
       db.plantoes.push(r);
       if (abaAtual === 'plantao') {
         var registros = dados();
-        if (registros.indexOf(r) >= 0) pagina = Math.ceil(registros.length / 15);
+        var pager = root.FMDiariasPaginacao;
+        if (registros.indexOf(r) >= 0) pagina = Math.ceil(registros.length / (pager ? pager.porPagina : 15));
       }
     } else db.plantoes[indice] = r;
     ocupado = true; render(); aviso('Salvando no banco…');
-    var ok = false;
-    try { ok = await salvarNuvem(['plantoes']); }
-    catch (err) { console.error('Plantões:', err); }
+    var ok = false, estado = '';
+    try { ok = await salvarNuvem(['plantoes'], {aoEstado:function (novo) { estado = novo; }}); }
+    catch (err) { console.error('Plantões:', err); estado = 'erro'; }
     ocupado = false; cancelar();
-    aviso(ok ? 'Lançamento salvo e confirmado no banco.' : 'Lançamento mantido na fila de sincronização. Confira o aviso do banco antes de fechar; não repita o lançamento.');
+    aviso(ok ? 'Lançamento salvo e confirmado no banco.' : estado === 'erro'
+      ? 'O banco não confirmou o lançamento. Consulte o aviso de sincronização antes de fechar; não cadastre o mesmo lançamento novamente.'
+      : 'Lançamento mantido na fila de sincronização. Confira o aviso do banco antes de fechar; não repita o lançamento.');
   }
   async function acao(e) {
     var b = e.target.closest('[data-pa]');
-    if (!b || ocupado || !permitido()) return;
+    if (!b || b.disabled || ocupado || !permitido()) return;
     var a = b.dataset.pa;
     if (a === 'cancelar') return cancelar();
     if (a === 'filtrar') { pagina = 1; render(); return; }
-    if (a === 'anterior' || a === 'proxima') { pagina += a === 'anterior' ? -1 : 1; render(); return; }
+    if (['primeira', 'anterior', 'proxima', 'ultima'].indexOf(a) >= 0) {
+      var pager = root.FMDiariasPaginacao;
+      if (!pager) return;
+      var destino = pager.destino(a, pagina, Math.max(1, Math.ceil(dados().length / pager.porPagina)));
+      if (destino !== pagina) {
+        pagina = destino;
+        render();
+        pager.focar(el('pa_paginas'), 'data-pa', a);
+      }
+      return;
+    }
     if (a === 'limpar') { ['fMotorista','fTipo','fStatus','fIni','fFim'].forEach(function (k) { el('pa_' + k).value = ''; }); pagina = 1; render(); return; }
     if (a === 'exportar') {
       var registros = dados(true);
