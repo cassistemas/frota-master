@@ -269,6 +269,43 @@ test('salva duas placas pelo formulário e pelo escritor existente, sem duplicar
   window.fmSincronizarPreLancamentos();
   assert.deepEqual(db.licenciamento.map(x => [x._rid, x.lvalor]), [['lic-1', 1300.03], ['lic-2', 1300.03], ['lic-3', 1400.03]]);
   assert.equal(db.preLancamentos.find(x => x.origemChave === 'licenciamento:lic-3').valor, 1400.03);
+
+  // Concluir um registro não altera seus campos financeiros nem os de outra placa/ano.
+  const antes = { ...db.licenciamento[0] };
+  const financeiroAntes = JSON.stringify([db.preLancamentos, db.custos]);
+  const gravacoesAntes = gravacoes.length;
+  let renderizacoesPainel = 0;
+  Object.assign(window, {
+    confirm: mensagem => { assert.match(mensagem, /TRO4E59 — ano 2027/); return true; },
+    fmPrepararRegistro: context.fmPrepararRegistro,
+    salvarNuvem: context.salvarNuvem,
+    renderDashboard: () => { renderizacoesPainel++; },
+  });
+  assert.equal(await api.concluir(0), true);
+  assert.equal(api.concluir(0), false);
+  const { lconcluido, _alteradoEm, ...registro } = db.licenciamento[0];
+  const { _alteradoEm: timestampAnterior, ...camposAnteriores } = antes;
+  assert.equal(lconcluido, true);
+  assert.deepEqual(registro, camposAnteriores);
+  assert.equal(JSON.stringify([db.preLancamentos, db.custos]), financeiroAntes);
+  assert.deepEqual(gravacoes.slice(gravacoesAntes).map(([mod]) => mod), ['licenciamento']);
+  assert.equal(gravacoes.at(-1)[1][0].lconcluido, true);
+  assert.equal(renderizacoesPainel, 1);
+  assert.match(campo('listaLicenciamento').innerHTML, /Concluído/);
+  assert.doesNotMatch(campo('listaLicenciamento').innerHTML, /FMLicenciamento\.concluir\(0\)/);
+
+  preencher('TRO4E59');
+  campo('lano').value = '2028';
+  campo('lvencimento').value = '2028-03-12';
+  assert.equal(await api.salvar(), true);
+  assert.deepEqual(db.licenciamento.filter(x => x.lveiculo === 'TRO4E59').map(x => [x.lano, api.concluido(x)]), [
+    ['2027', true], ['2027', false], ['2028', false],
+  ]);
+  const vencimentos = [];
+  vm.runInNewContext(trecho('    db.licenciamento.forEach(l=>{', '    db.tacografo.forEach'), {
+    db, analisar: (...args) => vencimentos.push(args),
+  });
+  assert.deepEqual(vencimentos, db.licenciamento.slice(1).map(x => [x.lveiculo, 'Licenc.', x.lvencimento]));
 });
 
 test('a releitura do banco preserva licenciamentos e custos idênticos com vínculos diferentes', () => {

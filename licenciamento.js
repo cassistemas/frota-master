@@ -13,6 +13,7 @@
     return Number.isFinite(+d) && d.toISOString().slice(0, 10) === s;
   };
   const historico = x => x.lipva == null && x.ltaxa == null;
+  const concluido = x => x?.lconcluido === true;
   const lista = () => (typeof db !== 'undefined' ? db : root.db)?.licenciamento || [];
   const dadosForm = () => Object.fromEntries(campos.map(id => [id, el(id).value]));
   function centavos(v) {
@@ -265,7 +266,20 @@
     atualizarBotao();
     previa();
   }
-  root.FMLicenciamento = { salvar, limpar, preparar, pronto, atualizarVeiculos, indiceEmEdicao, aposLimpar, aposEditar, aposSalvar, acompanharSalvamento, atualizarSituacaoPre, abrirPreLancamento, render, irParaUltimaPagina, distribuir };
+  function concluir(indice) {
+    if (!pronto() || !Number.isInteger(indice)) return false;
+    const registros = lista(), registro = registros[indice];
+    if (!registro || concluido(registro)) return false;
+    if (!root.confirm(`Concluir o licenciamento de ${registro.lveiculo} — ano ${ano(registro) || '—'}? Ele sairá das pendências de vencimento e continuará no histórico. Nenhum custo ou pré-lançamento será alterado.`)) return false;
+    const atualizado = root.fmPrepararRegistro('licenciamento', { ...registro, lconcluido: true }, registro);
+    registros[indice] = atualizado;
+    const aoEstado = acompanharSalvamento(atualizado);
+    const envio = root.salvarNuvem(['licenciamento'], { aoEstado, somenteSituacaoLicenciamento: true });
+    render();
+    root.renderDashboard?.();
+    return envio;
+  }
+  root.FMLicenciamento = { salvar, limpar, preparar, pronto, atualizarVeiculos, indiceEmEdicao, aposLimpar, aposEditar, aposSalvar, acompanharSalvamento, atualizarSituacaoPre, abrirPreLancamento, concluir, concluido, render, irParaUltimaPagina, distribuir };
   if (root.document) document.addEventListener('DOMContentLoaded', ligar);
 
   function render() {
@@ -295,8 +309,11 @@
       const restaurar = v.total > 0 && root.FMCustosAPI?.situacaoPreLicenciamento?.(x) === 'descartado';
       const rotulo = restaurar ? 'Restaurar pré-lançamento' : 'Ver pré-lançamento';
       const atalho = v.total > 0 ? `<button type="button" class="l-pre-acao" data-l-pre="${i}" onclick="FMLicenciamento.abrirPreLancamento(${i}, this)" title="${rotulo}" aria-label="${rotulo}">${restaurar ? 'Restaurar prévia' : 'Ver prévia'}</button>` : '';
-      return `<tr><td>${esc(x.lveiculo || '—')}</td><td>${esc(ano(x) || '—')}</td><td>${venc}</td><td>${compBR(competencia(x))}</td><td>${v.antigo ? '—' : brl(v.ipva)}</td><td>${v.antigo ? '—' : brl(v.taxa)}</td><td><strong>${brl(v.total)}</strong></td><td>${esc(meses(x))}</td><td><div class="l-acoes"><button type="button" class="btn-edit" aria-label="Editar Licenciamento" onclick="editar('licenciamento',${i})">✎</button><button type="button" class="btn-del" aria-label="Excluir Licenciamento" onclick="deletar('licenciamento',${i})">✕</button>${atalho}</div></td></tr>`;
-    }).join('') || '<tr data-pro-vazio="1"><td colspan="9">Nenhum Licenciamento Encontrado.</td></tr>';
+      const finalizado = concluido(x);
+      const situacao = finalizado ? '<span class="badge text-bg-success">Concluído</span>' : '<span class="badge text-bg-warning">Pendente</span>';
+      const acaoConclusao = finalizado ? '' : `<button type="button" class="l-pre-acao" onclick="FMLicenciamento.concluir(${i})" aria-label="Concluir licenciamento de ${esc(x.lveiculo)} — ano ${esc(ano(x) || '—')}"${pronto() ? '' : ' disabled'}>Concluir</button>`;
+      return `<tr><td>${esc(x.lveiculo || '—')}</td><td>${esc(ano(x) || '—')}</td><td>${venc}</td><td>${compBR(competencia(x))}</td><td>${v.antigo ? '—' : brl(v.ipva)}</td><td>${v.antigo ? '—' : brl(v.taxa)}</td><td><strong>${brl(v.total)}</strong></td><td>${esc(meses(x))}</td><td>${situacao}</td><td><div class="l-acoes"><button type="button" class="btn-edit" aria-label="Editar Licenciamento" onclick="editar('licenciamento',${i})">✎</button><button type="button" class="btn-del" aria-label="Excluir Licenciamento" onclick="deletar('licenciamento',${i})">✕</button>${acaoConclusao}${atalho}</div></td></tr>`;
+    }).join('') || '<tr data-pro-vazio="1"><td colspan="10">Nenhum Licenciamento Encontrado.</td></tr>';
     el('lTotalIPVA').textContent = brl(ipva);
     el('lTotalTaxas').textContent = brl(taxa);
     el('lTotalGeral').textContent = brl(ipva + taxa + antigos);

@@ -2632,7 +2632,7 @@ Limpar
             </div>
             <p id="lResumoHistorico" class="small text-muted" hidden></p>
             <div class="table-responsive">
-                <table class="table table-striped align-middle"><thead><tr><th>Veículo</th><th>Ano De Referência</th><th>Data De Vencimento</th><th>Competência Inicial</th><th>Valor Do IPVA</th><th>Taxa De Licenciamento</th><th>Valor Total</th><th>Meses</th><th>Ações</th></tr></thead><tbody id="listaLicenciamento"></tbody></table>
+                <table class="table table-striped align-middle"><thead><tr><th>Veículo</th><th>Ano De Referência</th><th>Data De Vencimento</th><th>Competência Inicial</th><th>Valor Do IPVA</th><th>Taxa De Licenciamento</th><th>Valor Total</th><th>Meses</th><th>Situação</th><th>Ações</th></tr></thead><tbody id="listaLicenciamento"></tbody></table>
             </div>
         </div>
     </div>
@@ -4105,7 +4105,8 @@ function salvarNuvem(modulos, opcoes){
     if(typeof carimbarRegistros === "function") carimbarRegistros(Array.isArray(modulos) ? modulos : null);
     // persistida separadamente e não participa dos cálculos antes da confirmação.
     var preLancamentosAlterados = false;
-    var pularSincronizacaoPre = window.fmPularSincronizacaoPreUmaVez === true;
+    var somenteSituacaoLicenciamento = opcoes?.somenteSituacaoLicenciamento === true;
+    var pularSincronizacaoPre = somenteSituacaoLicenciamento || window.fmPularSincronizacaoPreUmaVez === true;
     window.fmPularSincronizacaoPreUmaVez = false;
     if(!pularSincronizacaoPre && typeof window.fmSincronizarPreLancamentos === "function"){
         preLancamentosAlterados = window.fmSincronizarPreLancamentos();
@@ -4186,7 +4187,7 @@ function salvarNuvem(modulos, opcoes){
         }));
         ok.forEach(function(mod){ window.fmAssinaturasBanco[mod] = assinaturasEnviadas[mod]; });
         // Também cobre reenvios da fila e a atribuição de IDs aos registros antigos.
-        if(ok.includes('licenciamento')) window.FMCustosAPI?.conciliarPreLicenciamento?.();
+        if(!somenteSituacaoLicenciamento && ok.includes('licenciamento')) window.FMCustosAPI?.conciliarPreLicenciamento?.();
         if(falhas.length){
             console.error("Falha ao gravar no banco:", falhas);
             var code = (falhas[0].err && falhas[0].err.code) || "desconhecido";
@@ -6831,7 +6832,9 @@ db.agendamentos.forEach(a => {
         else if(diff <= 30) alertas.push(`<div class="alerta-item alerta-atencao"><b>${placa}</b>: ${tipo} Próximo</div>`);
     };
     db.seguros.forEach(s=>analisar(s.sveiculo,'Seguro',s.svencimento));
-    db.licenciamento.forEach(l=>analisar(l.lveiculo,'Licenc.',l.lvencimento));
+    db.licenciamento.forEach(l=>{
+        if(l && l.lconcluido !== true) analisar(l.lveiculo,'Licenc.',l.lvencimento);
+    });
     db.tacografo.forEach(t=>analisar(t.tveiculo,'Tacógrafo',t.tvencimento));
     db.multas
     .filter(m =>
@@ -10385,7 +10388,7 @@ style="width:100%; height:400px; border:none;">
 <script src="./editar-rolar.js?v=20261202-edicao-silenciosa"></script>
 <script src="./civ-competencia.js?v=20261009-1"></script>
 <script src="./competencia-despesas.js?v=20261110-compacta"></script>
-<script src="./licenciamento.js?v=7-ordem-de-cadastro"></script>
+<script src="./licenciamento.js?v=8-conclusao"></script>
 <script src="./custos-frota.js?v=20261209-previa-por-registro"></script>
 <script src="./exclusao-vinculada.js?v=5-seguros"></script>
 <script src="./pneus-veiculos.js?v=2-cadastro-em-uso"></script>
