@@ -3065,7 +3065,14 @@ Limpar
 </div>
 
 <div class="col-md-4">
-    <input id="admSenha" type="password" class="form-control mb-2" placeholder="Senha">
+    <div id="admGrupoSenha" class="input-group mb-2">
+        <input id="admSenha" type="password" class="form-control" placeholder="Senha" aria-label="Senha" autocomplete="new-password">
+        <button id="btnVerSenhaUsuario" type="button" class="btn btn-outline-secondary" aria-controls="admSenha" aria-label="Mostrar senha" title="Mostrar senha" onclick="definirVisibilidadeSenhaAdmin(document.getElementById('admSenha').type === 'password')">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path id="admSenhaIconeRisco" d="m3 3 18 18" class="hidden"/>
+            </svg>
+        </button>
+    </div>
 
     <select id="admTipo" class="form-select">
         <option value="user">Usuário</option>
@@ -3079,14 +3086,8 @@ Limpar
 </div>
 
             <div class="col-md-12 text-end">
-                <button
-id="btnSalvarUsuario"
-class="btn btn-dark"
-onclick="criarUsuarioAdmin()">
-
-Criar Usuário
-
-</button>
+                <button id="btnCancelarEdicaoUsuario" type="button" class="btn btn-outline-secondary me-2 hidden" onclick="limparFormularioUsuarioAdmin(); document.getElementById('admNome').focus()">Cancelar edição</button>
+                <button id="btnSalvarUsuario" type="button" class="btn btn-dark" data-enter onclick="criarUsuarioAdmin()">Criar Usuário</button>
             </div>
         </div>
     </div>
@@ -8439,162 +8440,111 @@ Excluir
 
 }
 
-function editarUsuario(uid){
+let solicitacaoEdicaoUsuarioAdmin = 0;
+let salvandoUsuarioAdmin = false;
 
-dbCloud.collection("usuarios")
-.doc(uid)
-.get()
-.then(doc=>{
-
-let u=doc.data();
-
-document.getElementById("adm_uid").value=uid;
-
-document.getElementById("admNome").value=u.nome;
-
-document.getElementById("admEmail").value=u.email;
-
-document.getElementById("admTipo").value=u.tipo;
-
-// limpa permissões
-
-document.querySelectorAll("#listaPermissoes input")
-.forEach(c=>c.checked=false);
-
-// marca permissões
-
-if(u.permissoes){
-
-Object.keys(u.permissoes).forEach(p=>{
-
-let ck=document.getElementById("perm_"+p);
-
-if(ck){
-
-ck.checked=u.permissoes[p];
-
+function definirVisibilidadeSenhaAdmin(visivel){
+    document.getElementById("admSenha").type = visivel && !salvandoUsuarioAdmin ? "text" : "password";
+    visivel = document.getElementById("admSenha").type === "text";
+    document.getElementById("admSenhaIconeRisco").classList.toggle("hidden", !visivel);
+    const botao = document.getElementById("btnVerSenhaUsuario");
+    const rotulo = visivel ? "Ocultar senha" : "Mostrar senha";
+    botao.title = rotulo;
+    botao.setAttribute("aria-label", rotulo);
 }
 
-});
-
+function definirModoFormularioUsuarioAdmin(editando){
+    document.getElementById("admSenha").value = "";
+    definirVisibilidadeSenhaAdmin(false);
+    document.getElementById("admGrupoSenha").classList.toggle("hidden", editando);
+    document.getElementById("btnCancelarEdicaoUsuario").classList.toggle("hidden", !editando);
+    document.getElementById("btnSalvarUsuario").textContent = editando ? "Salvar Alterações" : "Criar Usuário";
 }
 
-document.getElementById("btnSalvarUsuario").innerHTML="Salvar Alterações";
-
-});
-
-}
-
-function criarUsuarioAdmin(){
- 
-    let nome = document.getElementById("admNome").value;
-    let email = document.getElementById("admEmail").value;
-    let senha = document.getElementById("admSenha").value;
-    let tipo = document.getElementById("admTipo").value;
-   let permissoes = {};
-   let uid=document.getElementById("adm_uid").value;
-
-MODULOS.forEach(mod => {
-    let el = document.getElementById("perm_" + mod);
-    permissoes[mod] = el ? el.checked : false;
-});
-
-   if(!uid){
-
-if(!nome || !email || !senha){
-
-alert("Preencha nome, email e senha");
-
-return;
-
-}
-
-}
-
-if(uid){
-
-dbCloud.collection("usuarios")
-.doc(uid)
-.update({
-
-nome:nome,
-
-tipo:tipo,
-
-permissoes:permissoes
-
-})
-
-.then(()=>{
-
-alert("Usuário atualizado!");
-
-document.getElementById("adm_uid").value="";
-
-document.getElementById("admNome").value="";
-
-document.getElementById("admEmail").value="";
-
-document.getElementById("admSenha").value="";
-
-document.getElementById("admTipo").value="user";
-
-document.querySelectorAll("#listaPermissoes input")
-.forEach(c=>c.checked=false);
-
-document.getElementById("btnSalvarUsuario").innerHTML="Criar Usuário";
-
-});
-
-return;
-
-}
-
-    let secondaryApp;
-
-    // 🔥 evita erro de app duplicado
-    try {
-        secondaryApp = firebase.app("Secondary");
-    } catch (e) {
-        secondaryApp = firebase.initializeApp(firebaseConfig, "Secondary");
-    }
-
-    const auth2 = secondaryApp.auth();
-
-    auth2.createUserWithEmailAndPassword(email, senha)
-    .then(userCredential => {
-
-        let uid = userCredential.user.uid;
-
-        return dbCloud.collection("usuarios").doc(uid).set({
-    nome: nome,
-    email: email,
-    tipo: tipo,
-    permissoes: permissoes // 🔥 aqui salva
-});
-
-    })
-    .then(() => {
-
-    alert("Usuário criado com sucesso!");
-
-    // 🔥 LIMPAR CAMPOS
+function limparFormularioUsuarioAdmin(){
+    ++solicitacaoEdicaoUsuarioAdmin;
+    document.getElementById("adm_uid").value = "";
     document.getElementById("admNome").value = "";
     document.getElementById("admEmail").value = "";
-    document.getElementById("admSenha").value = "";
     document.getElementById("admTipo").value = "user";
+    document.querySelectorAll("#listaPermissoes input").forEach(c => c.checked = false);
+    definirModoFormularioUsuarioAdmin(false);
+}
 
-    return auth2.signOut();
-
-})
-
-    .then(() => {
-        return secondaryApp.delete();
-    })
-    .catch(e => {
-        console.error(e);
-        alert("Erro: " + e.message);
+function editarUsuario(uid){
+    if(salvandoUsuarioAdmin) return;
+    const solicitacao = ++solicitacaoEdicaoUsuarioAdmin;
+    return dbCloud.collection("usuarios").doc(uid).get().then(doc => {
+        if(solicitacao !== solicitacaoEdicaoUsuarioAdmin) return;
+        const u = doc.data();
+        if(!u) return;
+        document.getElementById("adm_uid").value = uid;
+        document.getElementById("admNome").value = u.nome || "";
+        document.getElementById("admEmail").value = u.email || "";
+        document.getElementById("admTipo").value = u.tipo;
+        document.querySelectorAll("#listaPermissoes input").forEach(c => c.checked = false);
+        Object.keys(u.permissoes || {}).forEach(p => {
+            const ck = document.getElementById("perm_" + p);
+            if(ck) ck.checked = u.permissoes[p];
+        });
+        definirModoFormularioUsuarioAdmin(true);
     });
+}
+
+async function criarUsuarioAdmin(){
+    if(salvandoUsuarioAdmin) return;
+
+    const uid = document.getElementById("adm_uid").value;
+    const nome = document.getElementById("admNome").value;
+    const email = document.getElementById("admEmail").value;
+    const senha = document.getElementById("admSenha").value;
+    const tipo = document.getElementById("admTipo").value;
+    const permissoes = {};
+    MODULOS.forEach(mod => {
+        const el = document.getElementById("perm_" + mod);
+        permissoes[mod] = el ? el.checked : false;
+    });
+
+    if(!uid && (!nome || !email || !senha)){
+        alert("Preencha nome, email e senha");
+        return;
+    }
+
+    salvandoUsuarioAdmin = true;
+    ++solicitacaoEdicaoUsuarioAdmin;
+    const salvar = document.getElementById("btnSalvarUsuario");
+    const cancelar = document.getElementById("btnCancelarEdicaoUsuario");
+    salvar.disabled = cancelar.disabled = true;
+    definirVisibilidadeSenhaAdmin(false);
+
+    try {
+        if(uid){
+            await dbCloud.collection("usuarios").doc(uid).update({nome, tipo, permissoes});
+            limparFormularioUsuarioAdmin();
+            alert("Usuário atualizado!");
+            return;
+        }
+
+        let secondaryApp;
+        try {
+            secondaryApp = firebase.app("Secondary");
+        } catch (e) {
+            secondaryApp = firebase.initializeApp(firebaseConfig, "Secondary");
+        }
+
+        const auth2 = secondaryApp.auth();
+        const {user} = await auth2.createUserWithEmailAndPassword(email, senha);
+        await dbCloud.collection("usuarios").doc(user.uid).set({nome, email, tipo, permissoes});
+        limparFormularioUsuarioAdmin();
+        alert("Usuário criado com sucesso!");
+        await auth2.signOut();
+        await secondaryApp.delete();
+    } catch (e) {
+        alert(uid ? "Não foi possível salvar as alterações. Tente novamente." : "Erro: " + e.message);
+    } finally {
+        salvandoUsuarioAdmin = false;
+        salvar.disabled = cancelar.disabled = false;
+    }
 }
 
 function alterarTipoUsuario(uid, tipo){
@@ -8688,6 +8638,7 @@ if(!usuarioLogado.nome){
 
 
     } else {
+        limparFormularioUsuarioAdmin();
         window.fmSistemaIniciado = false;
         if(window.fmEscutasDados?.mobilidade){
             window.fmEscutasDados.mobilidade();
