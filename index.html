@@ -5730,16 +5730,8 @@ function iniciarSistema(){
 
     // 🔥 IMPORTANTE: carregar lista usuários
     escutarUsuarios();
-   aplicarPermissoes();
-   if(usuarioLogado.tipo === 'admin' || usuarioLogado.permissoes?.licenciamento === true){
-       const link = document.querySelector('.sidebar a[data-module="licenciamento"]');
-       if(link){
-           licenciamentoAguardandoPaginaInicial = !window.fmModuloCarregado('licenciamento');
-           navegar('licenciamento', link);
-           window.FMLicenciamento?.irParaUltimaPagina();
-       }
-   }
-   carregarPermissoesAdmin();
+    aplicarPermissoes();
+    carregarPermissoesAdmin();
 }
     // O historico local pode ser exibido antes do login; a escuta da nuvem
     // somente e iniciada por iniciarSistema depois da autenticacao.
@@ -8835,10 +8827,11 @@ document.getElementById("loginErro").innerText = "";
 
 function aplicarPermissoes(){
 
-    if(!usuarioLogado || usuarioLogado.tipo === "admin") return;
+    if(!usuarioLogado) return;
 
-    let p = usuarioLogado.permissoes || {};
-    let liberados = [];
+    const admin = usuarioLogado.tipo === "admin";
+    const p = usuarioLogado.permissoes || {};
+    const liberados = [];
 
     document.querySelectorAll(".sidebar a").forEach(a => {
 
@@ -8852,8 +8845,7 @@ function aplicarPermissoes(){
 
         if(!mod) return;
 
-        // usuário comum: só permanece o que o admin liberou (dashboard, backup e admin ficam ocultos)
-        if((p[mod] === true || mod === "manual") && mod !== "admin"){
+        if(admin || ((p[mod] === true || mod === "manual") && mod !== "admin")){
             liberados.push(mod);
             a.style.display = "";
             a.dataset.bloqueado = "0";
@@ -8878,14 +8870,25 @@ function aplicarPermissoes(){
         label.style.display = temItem ? "" : "none";
     });
 
-    // fecha qualquer tela aberta e abre apenas o primeiro módulo liberado
+    // O Dashboard tem prioridade na entrada. Sem acesso a ele, mantém a alternativa autorizada.
+    const inicial = ['dashboard', 'licenciamento'].find(mod => liberados.includes(mod)) || liberados[0];
+    const link = inicial && document.querySelector('.sidebar a[data-module="' + inicial + '"]');
+    if(link && inicial === 'dashboard'){
+        navegar(inicial, link);
+        return;
+    }
+    if(link && inicial === 'licenciamento'){
+        licenciamentoAguardandoPaginaInicial = !window.fmModuloCarregado(inicial);
+        navegar(inicial, link);
+        window.FMLicenciamento?.irParaUltimaPagina();
+        return;
+    }
+
     document.querySelectorAll('.main>div').forEach(d => d.classList.add('hidden'));
     document.querySelectorAll('.sidebar a').forEach(a => a.classList.remove('active'));
 
-    if(liberados.length){
-        let primeiro = liberados[0];
-        let tela = document.getElementById(primeiro);
-        let link = document.querySelector('.sidebar a[data-module="' + primeiro + '"]');
+    if(inicial){
+        const tela = document.getElementById(inicial);
         if(tela) tela.classList.remove('hidden');
         if(link) link.classList.add('active');
     }else{
