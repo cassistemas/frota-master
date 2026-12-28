@@ -1082,6 +1082,13 @@
     var confirmacao = persistir().then(function (ok) {
       if (ok) {
         try { if (typeof statusNuvem === 'function') statusNuvem('Frete salvo e confirmado no banco de dados', '#198754'); } catch (e) {}
+        if (!planilha && idx === '' && typeof window.proPaginar === 'function') {
+          var salvo = fretes.find(function (f) { return f._fid === obj._fid; });
+          if (salvo && fretePassaFiltros(salvo)) {
+            renderFretes();
+            window.proPaginar('listaFretes', 'ultima');
+          } else if (salvo && typeof fmAvisarCadastroFiltrado === 'function') fmAvisarCadastroFiltrado();
+        }
       }
       return { registrado: true, nuvem: !!ok, fid: obj._fid };
     });
@@ -1182,17 +1189,20 @@
     renderFretes();
   };
 
+  function fretePassaFiltros(f) {
+    var busca = (val('filtroFreBusca') || '').toLowerCase();
+    var st = val('filtroFreStatus');
+    var texto = [f.freorigem, f.fredestino, f.fretipocarga, f.fretipoveiculo, f.freobs].join(' ').toLowerCase();
+    return (!busca || texto.indexOf(busca) !== -1) && (!st || f.frestatus === st);
+  }
+
   window.renderFretes = function renderFretes() {
     var tb = document.getElementById('listaFretes');
     if (!tb) return;
     preencherSelectsFrete();
-    var busca = (val('filtroFreBusca') || '').toLowerCase();
-    var st = val('filtroFreStatus');
     var html = '';
     fretes.forEach(function (f, i) {
-      var texto = [f.freorigem, f.fredestino, f.fretipocarga, f.fretipoveiculo, f.freobs].join(' ').toLowerCase();
-      if (busca && texto.indexOf(busca) === -1) return;
-      if (st && f.frestatus !== st) return;
+      if (!fretePassaFiltros(f)) return;
       var terceiro = f.freexecucao === 'terceiro';
       var quem = terceiro
         ? (f.freterceiro ? 'Terceiro: ' + f.freterceiro : 'Terceiro')
@@ -1220,7 +1230,7 @@
         + '<button class="btn btn-sm btn-outline-danger" title="Excluir" onclick="excluirFrete(' + i + ')">🗑️</button>'
         + '</td></tr>';
     });
-    tb.innerHTML = html || '<tr><td colspan="13" class="text-center text-muted">Nenhum frete cadastrado.</td></tr>';
+    tb.innerHTML = html || '<tr data-pro-vazio="1"><td colspan="13" class="text-center text-muted">Nenhum frete cadastrado.</td></tr>';
   };
   var renderFretes = window.renderFretes;
 

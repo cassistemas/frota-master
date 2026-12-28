@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const fonte = fs.readFileSync(path.join(__dirname, '..', 'fretes-terceiros.js'), 'utf8');
-const inicio = fonte.indexOf('  window.renderFretes = function renderFretes() {');
+const inicio = fonte.indexOf('  function fretePassaFiltros(');
 const fim = fonte.indexOf('  var renderFretes = window.renderFretes;', inicio);
 const parser = fonte.match(/  function valorNum\(v\) \{[\s\S]*?\n  \}/)[0];
 

@@ -25,6 +25,7 @@
     listaTacografo: "tacografo",
     listaLicencas: "licencas",
     listaRevisoes: "revisoes",
+    listaFretes: "fretes",
     listaUsuarios: "usuarios",
     listaBackups: "backups"
   };
