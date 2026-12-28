@@ -167,7 +167,8 @@
             if (atual !== sessao || !permitido()) return;
             if (dados === antes) dados = novo;
             depois?.();
-            notificar(mensagem);
+            const foraFiltro = op.tipo === 'salvar' && !op.edicao && render(op.id) === false;
+            notificar(foraFiltro ? 'Lançamento salvo, mas não aparece nos filtros atuais.' : mensagem);
         } catch (err) {
             if (atual === sessao && permitido()) notificar(err.validacaoDiarias ? err.message : err.code === 'permission-denied' ? 'O banco não autorizou a alteração.' : 'Não foi possível confirmar a alteração no banco. Confira sua conexão.', true);
         } finally {
@@ -282,13 +283,13 @@
     }
     function filtrados() {
         const busca = normal(valor('busca')), placa = placaChave(busca), status = valor('status'), hoje = hojeLocal();
-        return dados.registros.map(r => ({r,s:calcular(r, hoje)})).filter(({r,s}) => (!busca || normal(r.nome).includes(busca) || (placa && placaChave(r.placa).includes(placa))) && (!status || s.status === status)).sort((a,b) => b.r.inicio.localeCompare(a.r.inicio) || a.r.nome.localeCompare(b.r.nome,'pt-BR'));
+        return dados.registros.map(r => ({r,s:calcular(r, hoje)})).filter(({r,s}) => (!busca || normal(r.nome).includes(busca) || (placa && placaChave(r.placa).includes(placa))) && (!status || s.status === status));
     }
     const colunas = ['Motorista','Veículo','Início','Fim','Dias','Valor/dia','Total','Adiantamentos','Pagamento final','Saldo','Situação'];
     function linha({r,s}, monetario = brl) {
         return [r.nome,r.placa,dataBR(r.inicio),dataBR(r.fim),s.dias,monetario(r.valor),monetario(s.total),monetario(s.adiantado),monetario(s.final),monetario(s.saldo),s.status];
     }
-    function render() {
+    function render(novoId) {
         if (!campo('form') || !permitido()) return;
         const antes = campo('conexao').dataset.pronto === '1';
         campo('conexao').dataset.pronto = pronto ? '1' : '0';
@@ -305,7 +306,8 @@
         const barra = campo('paginas');
         const chave = JSON.stringify([valor('busca'), valor('status')]);
         const paginas = Math.max(1, Math.ceil(lista.length / (pager?.porPagina || 15)));
-        const pagina = barra?.chave === chave ? Math.min(barra.pagina || 1, paginas) : 1;
+        const mostrarNovo = Boolean(novoId && lista.some(({r}) => r.id === novoId));
+        const pagina = mostrarNovo ? paginas : barra?.chave === chave ? Math.min(barra.pagina || 1, paginas) : 1;
         if (barra) {
             barra.chave = chave;
             barra.pagina = pagina;
@@ -321,6 +323,7 @@
         renderPagamento();
         painel().querySelectorAll('[data-dt-gravar]').forEach(b => { b.disabled = !podeGravar(); });
         painel().querySelectorAll('[data-dt-acao="pdf"], [data-dt-acao="excel"]').forEach(b => { b.disabled = !lista.length; });
+        return mostrarNovo;
     }
     function renderHistorico() {
         const dialogo = campo('painelHistorico');

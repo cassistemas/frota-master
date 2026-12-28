@@ -191,8 +191,8 @@
   }
   function dados(porData) {
     var registros = filtrar(lista().filter(function (r) { return daAba(r, abaAtual); }), filtros());
-    // Na tela de Plantão / Sobreaviso, mantenha a ordem da lista salva.
-    if (abaAtual === 'plantao' && !porData) return registros;
+    // As listas seguem a ordem de cadastro; a exportação mantém a ordem por data.
+    if (!porData) return registros;
     return registros.sort(function (a,b) { return String(b.data).localeCompare(String(a.data)) || String(a.motorista).localeCompare(String(b.motorista), 'pt-BR'); });
   }
   function dataBR(v) { return String(v || '').split('-').reverse().join('/'); }
@@ -263,20 +263,21 @@
     var anterior = indice >= 0 ? lista()[indice] : null;
     try { r = root.fmPrepararRegistro('plantoes', Object.assign({}, anterior || {}, r), anterior); }
     catch (err) { console.error('Plantões:', err); aviso('Não foi possível preparar o lançamento. Os dados do formulário foram mantidos.'); return; }
-    if (indice < 0) {
-      db.plantoes.push(r);
-      if (abaAtual === 'plantao') {
-        var registros = dados();
-        var pager = root.FMDiariasPaginacao;
-        if (registros.indexOf(r) >= 0) pagina = Math.ceil(registros.length / (pager ? pager.porPagina : 15));
-      }
-    } else db.plantoes[indice] = r;
+    if (indice < 0) db.plantoes.push(r);
+    else db.plantoes[indice] = r;
+    var abaSalva = abaAtual;
     ocupado = true; render(); aviso('Salvando no banco…');
-    var ok = false, estado = '';
+    var ok = false, estado = '', foraFiltro = false;
     try { ok = await salvarNuvem(['plantoes'], {aoEstado:function (novo) { estado = novo; }}); }
     catch (err) { console.error('Plantões:', err); estado = 'erro'; }
+    if (ok && indice < 0 && abaAtual === abaSalva && el('pa_form')) {
+      var registros = dados();
+      var pager = root.FMDiariasPaginacao;
+      foraFiltro = !registros.some(function (x) { return x._rid === r._rid; });
+      if (!foraFiltro) pagina = Math.ceil(registros.length / (pager ? pager.porPagina : 15));
+    }
     ocupado = false; cancelar();
-    aviso(ok ? 'Lançamento salvo e confirmado no banco.' : estado === 'erro'
+    aviso(ok ? (foraFiltro ? 'Lançamento salvo, mas não aparece nos filtros atuais.' : 'Lançamento salvo e confirmado no banco.') : estado === 'erro'
       ? 'O banco não confirmou o lançamento. Consulte o aviso de sincronização antes de fechar; não cadastre o mesmo lançamento novamente.'
       : 'Lançamento mantido na fila de sincronização. Confira o aviso do banco antes de fechar; não repita o lançamento.');
   }

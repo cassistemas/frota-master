@@ -234,7 +234,7 @@ main.historico-aberto{max-width:1180px}
     return html;
   }
   var POR_PAGINA=12, hPagina=1;
-  function montarHistorico(){
+  function montarHistorico(novoId){
     var uid=auth.currentUser&&auth.currentUser.uid;
     var base=estado.solicitacoes.filter(function(s){ return (estado.admin || s.uid===uid) && !(s.ocultadoPor||[]).includes(uid); });
     if(estado.admin){
@@ -250,13 +250,16 @@ main.historico-aberto{max-width:1180px}
       if(de && String(s.dataSaida)<de) return false;
       if(ate && String(s.dataSaida)>ate) return false;
       return true;
-    }).sort(function(a,b){ return String(b.dataSaida+b.horaSaida).localeCompare(String(a.dataSaida+a.horaSaida)) || String(b.criadoEm).localeCompare(String(a.criadoEm)); });
-    var paginas=Math.max(1,Math.ceil(l.length/POR_PAGINA)); if(hPagina>paginas) hPagina=paginas;
+    }).sort(function(a,b){ return String(a.criadoEm||'').localeCompare(String(b.criadoEm||'')); });
+    var paginas=Math.max(1,Math.ceil(l.length/POR_PAGINA));
+    var mostrarNovo=!!novoId && l.some(function(s){ return s.id===novoId; });
+    if(mostrarNovo) hPagina=paginas; else if(hPagina>paginas) hPagina=paginas;
     var parte=l.slice((hPagina-1)*POR_PAGINA,hPagina*POR_PAGINA);
     $("listaHistorico").innerHTML = parte.length ? parte.map(function(s){ return itemHtml(s,false); }).join("") : "Nenhum registro encontrado.";
     $("hResumo").textContent = l.length ? "Exibindo " + ((hPagina-1)*POR_PAGINA+1) + " a " + Math.min(hPagina*POR_PAGINA,l.length) + " de " + l.length + " registro(s) · 12 por página" : "Nenhum registro encontrado · 12 por página";
     $("hPag").textContent = "Página " + hPagina + " de " + paginas;
     $("hAnt").disabled = hPagina<=1; $("hProx").disabled = hPagina>=paginas;
+    return mostrarNovo;
   }
   ["hStatus","hUsuario","hDe","hAte"].forEach(function(id){ $(id).addEventListener("change",function(){ hPagina=1; montarHistorico(); }); });
   $("hAnt").onclick=function(){ if(hPagina>1){ hPagina--; montarHistorico(); } };
@@ -427,9 +430,18 @@ main.historico-aberto{max-width:1180px}
         alteracao.pedidoEdicao=pedido; alteracao.atualizadoEm=new Date().toISOString(); t.update(ref,alteracao);
       });});
     } else gravacao=fs.collection(COL).add(sol);
-    gravacao.then(function(){
+    gravacao.then(function(refNovo){
+      if(!auth.currentUser || auth.currentUser.uid!==u.uid) return;
       limparSolicitacao();
       msg("msgReserva",idEdicao?(original&&original.status==="Aprovada"?"Alterações enviadas para confirmação do administrador. A reserva original continua válida.":"Alterações salvas. A solicitação continua pendente."):"Solicitação enviada. Ela aparece como Pendente até a aprovação.",true);
+      if(!idEdicao && refNovo && refNovo.id){
+        // O listener pode chegar antes ou depois da confirmação da gravação.
+        if(!estado.solicitacoes.some(function(s){return s.id===refNovo.id;})){
+          estado.solicitacoes.push(Object.assign({id:refNovo.id},sol));
+          montarMinhas();
+        }
+        if(!montarHistorico(refNovo.id)) msg("msgReserva","Solicitação enviada, mas não aparece nos filtros atuais do Histórico.",true);
+      }
       var link=R.linkWhatsApp(estado.zap,sol,idEdicao?"Solicitação de reserva atualizada":undefined);
       if(link){ $("btnZap").href=link; $("btnZap").style.display="block"; } else avisoSemZap();
     }).catch(function(e){ msg("msgReserva",e.message||"Não foi possível salvar agora. Tente novamente."); }).then(function(){ $("btnSolicitar").disabled=false; });

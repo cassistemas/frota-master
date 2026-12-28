@@ -241,19 +241,20 @@
     // Usa o mesmo gravador dos demais módulos. Havia duas rotinas escrevendo o
     // array inteiro de Estoque, o que permitia uma resposta antiga vencer.
     var p = typeof salvarNuvem === "function" ? salvarNuvem(["estoque"]) : Promise.resolve(false);
-    if (p && p.then) p.then(function (ok) {
+    return Promise.resolve(p).then(function (ok) {
       salvamentoPendente = ok === false;
-    });
-    if (p && p.catch) p.catch(function (err) {
+      return ok;
+    }, function (err) {
       console.error("Erro ao salvar estoque na nuvem:", err);
       var msg = (err && err.message ? err.message : String(err));
       if (/permission|insufficient|unauthenticated/i.test(msg)) {
         // sessão ainda não autenticada: tenta novamente após o login
         salvamentoPendente = true;
-        return;
+        return false;
       }
       alert("Não foi possível salvar o estoque na nuvem: " + msg +
         "\nOs dados ficaram salvos neste navegador.");
+      return false;
     });
   }
 
@@ -275,9 +276,10 @@
     if (!semSincronizar) sincronizarManutencoesEstoque();
     try {
       if (typeof carimbarRegistros === "function") carimbarRegistros();
-      gravarNuvem();
+      return gravarNuvem();
     } catch (err) {
       console.error(err);
+      return false;
     }
   }
   window.persistirEstoque = persistir;
@@ -384,7 +386,20 @@
         (!f.veic || tipo !== "Saída" || normPlaca(m.eplaca) === f.veic) &&
         (!f.ini || (m.edata || "") >= f.ini) &&
         (!f.fim || (m.edata || "") <= f.fim);
-    }).sort(function (a, b) { return String(b.mov.edata || "").localeCompare(String(a.mov.edata || "")); });
+    });
+  }
+
+  function mostrarMovimentoSalvo(tipo, obj, gravacao) {
+    return Promise.resolve(gravacao).then(function (ok) {
+      if (ok !== true) return;
+      var visiveis = filtrados(tipo);
+      if (!visiveis.some(function (x) { return (x.mov.eid || x.mov._rid) === obj.eid; })) {
+        alert('O lançamento foi salvo, mas não aparece nos filtros atuais.');
+        return;
+      }
+      pag[tipo === 'Saída' ? 'saida' : 'entrada'] = Math.max(1, Math.ceil(visiveis.length / itensPorPagina()));
+      renderModulo('estoque');
+    }, function () { /* A falha já é tratada pelo gravador de Estoque. */ });
   }
 
   /* ---- selects / datalist ---- */
@@ -504,10 +519,11 @@
     } else {
       lista().push(obj);
     }
-    persistir();
+    var gravacao = persistir();
     limparFormEstoqueEntrada();
     renderModulo("estoque");
     if (typeof renderDashboard === "function") renderDashboard();
+    if (idx === "") return mostrarMovimentoSalvo('Entrada', obj, gravacao);
   };
 
   /* ---- salvar SAÍDA ---- */
@@ -555,14 +571,17 @@
     if (idx !== "") lista()[Number(idx)] = obj;
     else lista().push(obj);
 
-    persistir();
-    if (planoPneu.pneu && typeof salvarNuvem === 'function') salvarNuvem(['pneus','eventosPneus']);
+    var gravacao = persistir();
+    var gravacaoPneus = planoPneu.pneu && typeof salvarNuvem === 'function' ? salvarNuvem(['pneus','eventosPneus']) : true;
     if (planoPneu.pneu && typeof renderModulo === 'function') renderModulo('pneus');
     if (planoPneu.pneu && typeof window.renderResultadoFrota === 'function') window.renderResultadoFrota();
     if (planoPneu.pneu && typeof window.renderCustosFrota === 'function') window.renderCustosFrota();
     limparFormEstoqueSaida();
     renderModulo("estoque");
     if (typeof renderDashboard === "function") renderDashboard();
+    if (idx === "") return mostrarMovimentoSalvo('Saída', obj, Promise.all([gravacao, gravacaoPneus]).then(function (resultados) {
+      return resultados.every(function (ok) { return ok === true; });
+    }));
   };
 
   /* ---- limpar formulários ---- */

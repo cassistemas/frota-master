@@ -360,11 +360,12 @@
       el('mb_aviso_lista').textContent = `Não foi possível gerar o ${tipo}. Recarregue a página e tente novamente.`;
     }
   }
-  function renderLista(registros) {
+  function renderLista(registros, novoId) {
     const {motorista, status, inicio, fim, dataForaDoMes} = filtrosAplicados;
     const comFiltro = motorista || status || inicio || fim;
     const intervaloInvertido = inicio && fim && inicio > fim;
-    const visiveis = registrosFiltrados(registros);
+    // A tabela acompanha a ordem do cadastro, sem alterar a ordem das exportações.
+    const visiveis = registrosFiltrados(lancamentos(lista(), mes));
     el('mb_filtro_info').textContent = dataForaDoMes ? 'Informe Datas Dentro Da Competência.' : intervaloInvertido ? 'A Data Final Deve Ser Igual Ou Posterior À Data Inicial.' : comFiltro && pronto() ? `Exibindo ${visiveis.length} De ${registros.length} Lançamentos.` : '';
     const rate = baseValor;
     const desligado = desativado(!pronto() || ocupado);
@@ -373,7 +374,8 @@
     const barra = el('mb_paginas');
     const chave = JSON.stringify([mes, motorista, status, inicio, fim, dataForaDoMes]);
     const paginas = Math.max(1, Math.ceil(visiveis.length / (pager?.porPagina || 15)));
-    const pagina = barra?.chave === chave ? Math.min(barra.pagina || 1, paginas) : 1;
+    const mostrarNovo = Boolean(novoId && visiveis.some(r => r._rid === novoId));
+    const pagina = mostrarNovo ? paginas : barra?.chave === chave ? Math.min(barra.pagina || 1, paginas) : 1;
     if (barra) {
       barra.chave = chave;
       barra.pagina = pagina;
@@ -389,6 +391,7 @@
       const acoes = r.status !== 'Pago' ? `<div class="d-flex flex-wrap gap-2">${acoesAtivo}<button type="button" class="btn btn-sm btn-outline-danger" data-mb-acao="excluir" data-id="${id}"${desligado}>Excluir</button></div>` : '—';
       return `<tr><td>${esc(r.motorista)}</td><td><strong>${r.dias.length} ${r.dias.length === 1 ? 'Dia' : 'Dias'}</strong><div class="small text-muted">${esc(data)}</div></td><td class="text-nowrap">${valor}</td><td>${status}</td><td>${acoes}</td></tr>`;
     }).join('') || `<tr><td colspan="5">${!pronto() ? 'Dados Ainda Não Confirmados Pelo Banco.' : comFiltro || dataForaDoMes ? 'Nenhum Lançamento Para Os Filtros Selecionados.' : 'Nenhum Lançamento Nesta Competência.'}</td></tr>`;
+    return mostrarNovo;
   }
   function registro(id) { return lancamentos(lista(), mes).find(r => r._rid === id); }
   async function gravar(op, sucesso, depois, naLista = false) {
@@ -423,7 +426,11 @@
       // Se ele já atualizou o módulo, não sobrescreve a leitura mais recente.
       if (db.mobilidade === listaAntes) db.mobilidade = resultado.dados;
       depois?.();
-      informar(sucesso, '#198754');
+      let foraFiltro = false;
+      if (noFormulario && !op.id && op.novoId && mes === operacao.mes && el('mb_paginas')) {
+        foraFiltro = !renderLista(registrosDoMes(), op.novoId);
+      }
+      informar(foraFiltro ? 'Lançamento salvo, mas não aparece nos filtros atuais.' : sucesso, '#198754');
     } catch (err) {
       if (atual !== versaoSessao) return;
       console.error('Mobilidade:', err);

@@ -501,13 +501,13 @@
         if (i < 0) lista().push(pronto); else lista()[i] = pronto;
         aba = t;
         limpar();
-        return persistir('Registro salvo no banco.');
+        return persistir('Registro salvo no banco.', i < 0 ? pronto : null);
     }
     function gravarSeguros() {
         root.fmPularSincronizacaoPreUmaVez = true;
         return salvarNuvem(['seguros']);
     }
-    async function persistir(mensagem) {
+    async function persistir(mensagem, novo) {
         ocupada = true;
         atualizar();
         aviso('Salvando no banco…');
@@ -518,6 +518,10 @@
         finally {
             ocupada = false;
             atualizar();
+            if (ok && novo && aba === tipo(novo)) {
+                if (filtrados().some(r => r === novo || (novo._rid && r._rid === novo._rid))) consultar('ultima');
+                else mensagem = 'Registro salvo, mas não aparece nos filtros atuais.';
+            }
             aviso(ok ? mensagem : 'O banco não confirmou a gravação. Confira o status da sincronização antes de fechar.');
         }
         if (typeof renderDashboard === 'function') renderDashboard();
@@ -568,7 +572,8 @@
         ];
         resumo.innerHTML = indicadores.map(([rotulo, valor]) => `<div class="fm-seg-card"><dt>${rotulo}</dt><dd>${valor}</dd></div>`).join('');
     }
-    function consultar() {
+    const paginasSeguros = new Map();
+    function consultar(destino) {
         const registros = filtrados();
         const col = aba === 'segundo' ? colunas.segundo.filter(([k]) => k !== 'item' && !(k in camposAno)) : colunas[aba];
         const geral = lista();
@@ -583,26 +588,39 @@
         renderAcoesRegistro(porPlaca ? registros : []);
         const botaoExportar = campo('exportar');
         if (botaoExportar) botaoExportar.disabled = !registros.length;
+        const resultado = campo('resultado');
+        const porPagina = 15;
+        const chaveFiltros = JSON.stringify((porPlaca ? ['fPlaca'] : ['fPlaca','fSeguradora','fAte','fPrazo']).map(k => campo(k).value));
+        const anterior = paginasSeguros.get(aba);
+        const total = Math.max(1, Math.ceil(registros.length / porPagina));
+        const pagina = destino === 'ultima' ? total : Math.max(1, Math.min(total, Number.isInteger(destino) ? destino : anterior?.chave === chaveFiltros ? anterior.pagina : 1));
+        paginasSeguros.set(aba, {chave:chaveFiltros, pagina});
         const vazio = root.fmModuloCarregado?.('seguros') ? 'Nenhum registro nesta aba para os filtros informados.' : 'Aguardando o carregamento dos seguros…';
         if (!registros.length) {
-            campo('resultado').textContent = vazio;
+            resultado.textContent = vazio;
             return;
         }
+        const inicio = (pagina - 1) * porPagina, parte = registros.slice(inicio, inicio + porPagina);
+        const botao = (p, texto) => `<button type="button" data-seg-pagina="${p}"${p === pagina ? ' disabled' : ''}>${texto}</button>`;
+        const navegacao = total > 1 ? `<nav class="paginacao-global" aria-label="Paginação dos seguros">${botao(1,'« Primeira')}${botao(Math.max(1,pagina-1),'‹ Anterior')}<span class="pagina-info" aria-live="polite">Página ${pagina} de ${total}</span>${botao(Math.min(total,pagina+1),'Próxima ›')}${botao(total,'Última »')}</nav>` : '';
         const th = col.map(([k,l]) => `<th scope="col"${!l && k === 'smodelo' ? ` aria-label="${aba === 'segundo' ? 'Descrição do veículo' : 'Modelo'}"` : ''}>${esc(l)}</th>`).join('');
         if (porPlaca) {
-            const linhas = registros.map((r, i) => `<tr>${col.map(([k]) => {
-                const valor = tabelaValor(k, r, i);
+            const linhas = parte.map((r, j) => `<tr>${col.map(([k]) => {
+                const i = inicio + j, valor = tabelaValor(k, r, i);
                 if (k !== 'sveiculo') return `<td>${valor}</td>`;
                 return `<td class="text-nowrap"><button type="button" class="btn btn-sm btn-outline-primary p-1 me-1 lh-1" data-seg-visualizar="${i}" aria-label="Visualizar seguro de ${esc(r.sveiculo)}" title="Visualizar seguro"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>${valor}</td>`;
             }).join('')}</tr>`).join('');
-            campo('resultado').innerHTML = `<div class="table-responsive" role="region" tabindex="0" aria-label="${tipos[aba]} por placa"><table class="table table-striped align-middle fm-seg-${aba}" data-sem-relatorio><thead><tr>${th}</tr></thead><tbody>${linhas}</tbody></table></div>`;
-            return;
+            resultado.innerHTML = `<div class="table-responsive" role="region" tabindex="0" aria-label="${tipos[aba]} por placa"><table class="table table-striped align-middle fm-seg-${aba}" data-sem-relatorio><thead><tr>${th}</tr></thead><tbody>${linhas}</tbody></table></div>${navegacao}`;
+        } else {
+            const linhas = new Map(geral.map((r,i) => [r,i]));
+            const thComAcoes = th + '<th scope="col">Ações</th>';
+            const acoesLinha = r => `<td class="fm-seg-linha-acoes"><button type="button" class="btn-edit" data-seg-editar="${linhas.get(r)}" aria-label="Editar ${esc(r.sveiculo)}" title="Editar">✎</button> <button type="button" class="btn-del" data-seg-excluir="${linhas.get(r)}" aria-label="Excluir ${esc(r.sveiculo)}" title="Excluir">✕</button></td>`;
+            const tr = r => `<tr>${col.map(([k])=>`<td>${tabelaValor(k,r)}</td>`).join('')}${acoesLinha(r)}</tr>`;
+            resultado.innerHTML = `<p>Cadastros anteriores, sem identificação de apólice. Para completar um registro, edite-o e escolha Seguro principal ou 2º risco.</p><div class="table-responsive"><table class="table table-striped align-middle"><thead><tr>${thComAcoes}</tr></thead><tbody>${parte.map(tr).join('')}</tbody></table></div>${navegacao}`;
         }
-        const linhas = new Map(geral.map((r,i) => [r,i]));
-        const thComAcoes = th + '<th scope="col">Ações</th>';
-        const acoesLinha = r => `<td class="fm-seg-linha-acoes"><button type="button" class="btn-edit" data-seg-editar="${linhas.get(r)}" aria-label="Editar ${esc(r.sveiculo)}" title="Editar">✎</button> <button type="button" class="btn-del" data-seg-excluir="${linhas.get(r)}" aria-label="Excluir ${esc(r.sveiculo)}" title="Excluir">✕</button></td>`;
-        const tr = r => `<tr>${col.map(([k])=>`<td>${tabelaValor(k,r)}</td>`).join('')}${acoesLinha(r)}</tr>`;
-        campo('resultado').innerHTML = `<p>Cadastros anteriores, sem identificação de apólice. Para completar um registro, edite-o e escolha Seguro principal ou 2º risco.</p><div class="table-responsive"><table class="table table-striped align-middle"><thead><tr>${thComAcoes}</tr></thead><tbody>${registros.map(tr).join('')}</tbody></table></div>`;
+        resultado.querySelectorAll?.('[data-seg-pagina]')?.forEach(b => {
+            b.onclick = () => { if (!ocupada) consultar(Number(b.dataset.segPagina)); };
+        });
     }
     function visualizar(r) {
         const ficha = campo('ficha');
