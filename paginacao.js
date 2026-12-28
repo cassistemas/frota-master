@@ -23,6 +23,71 @@ const PAGINACAO = {
 
 let paginaInicialMultasDefinida = false;
 
+function getPneusFiltrados() {
+    const filtro = document.getElementById('filtroPneu')?.value?.toLowerCase() || '';
+    const veiculo = document.getElementById('filtroPVeiculo')?.value || '';
+    const status = document.getElementById('filtroPStatus')?.value || '';
+    return (db.pneus || []).filter(p =>
+        (!filtro || [p.pnumero, p.pmarca, p.pmodelo, p.pmedida]
+            .map(valor => valor || '').join(' ').toLowerCase().includes(filtro)) &&
+        (!veiculo || p.pveiculo === veiculo) && (!status || p.pstatus === status));
+}
+
+// Usa a mesma lista que o usuário vê; o total bruto não serve quando há filtros.
+function fmListaPaginadaParaCadastro(modulo) {
+    switch (modulo) {
+        case 'multas': return getMultasFiltradas();
+        case 'manutencoes': return getManutencoesFiltradas();
+        case 'saidaVeiculos': return getSaidaVeiculosFiltrados();
+        case 'terceiros': return getTerceirosFiltrados();
+        case 'diarias': return getDiariasFiltradas();
+        case 'combustivel': return obterCombustiveisFiltrados(true);
+        case 'pneus': return getPneusFiltrados();
+        case 'veiculos': case 'motoristas': case 'fornecedores':
+            return window.FMFiltrosCadastros?.lista(modulo) || db[modulo] || [];
+        default: return null;
+    }
+}
+
+function fmMostrarCadastroSalvo(modulo, registro) {
+    const lista = fmListaPaginadaParaCadastro(modulo);
+    if (!lista) {
+        window.FMPaginacaoUniversal?.mostrarCadastro(modulo, registro);
+        return;
+    }
+    const posicao = lista.findIndex(item => item === registro ||
+        (registro._rid && item && item._rid === registro._rid));
+    if (posicao < 0) {
+        if (db[modulo]?.some(item => item === registro || (registro._rid && item?._rid === registro._rid))) {
+            fmAvisarCadastroFiltrado();
+        }
+        return;
+    }
+    const pagina = Math.floor(posicao / PAGINACAO.itensPorPagina) + 1;
+    PAGINACAO.paginas[modulo] = pagina;
+    if (modulo === 'multas') paginaInicialMultasDefinida = true;
+    try { localStorage.setItem('pagina_' + modulo, pagina); } catch (_) {}
+    renderModulo(modulo);
+}
+
+function fmAvisarCadastroFiltrado() {
+    window.alert('Registro salvo. Ele não aparece na lista com os filtros atuais.');
+}
+
+function fmOpcoesPaginaCadastro(modulo, indice, registro) {
+    if (indice !== '' || !registro) return undefined;
+    let tratado = false;
+    return { aoEstado(estado) {
+        if (estado !== 'confirmado' || tratado) return;
+        tratado = true;
+        try {
+            fmMostrarCadastroSalvo(modulo, registro);
+        } catch (erro) {
+            console.error('Não foi possível mostrar a página do cadastro:', erro);
+        }
+    } };
+}
+
 function obterPagina(modulo){
 
     const total = db[modulo]?.length || 0;
@@ -68,36 +133,11 @@ function obterPaginaCustom(modulo, totalItens) {
 }
 
 function mudarPagina(modulo, direcao) {
-    let total;
-
-if (modulo === 'multas') {
-
-    // 🔥 se filtros ainda não existem → usa base normal
-    if (!document.getElementById('filtroMuVeiculo')) {
-        total = db.multas.length;
-    } else {
-        total = getMultasFiltradas().length;
-    }
-
-} else {
-    total = db[modulo].length;
-}
-
-const totalPaginas = Math.ceil(total / PAGINACAO.itensPorPagina);
-
-let paginaAtual = obterPaginaCustom(modulo, total);
-
-    paginaAtual += direcao;
-
-    if (paginaAtual < 1) paginaAtual = 1;
-    if (paginaAtual > totalPaginas) paginaAtual = totalPaginas;
-
-    PAGINACAO.paginas[modulo] = paginaAtual;
-    localStorage.setItem(
-    "pagina_" + modulo,
-    paginaAtual
-);
-
+    const total = (fmListaPaginadaParaCadastro(modulo) || db[modulo] || []).length;
+    const totalPaginas = Math.max(1, Math.ceil(total / PAGINACAO.itensPorPagina));
+    const paginaAtual = obterPaginaCustom(modulo, total) + direcao;
+    PAGINACAO.paginas[modulo] = Math.min(totalPaginas, Math.max(1, paginaAtual));
+    localStorage.setItem('pagina_' + modulo, PAGINACAO.paginas[modulo]);
     renderModulo(modulo);
 }
 
@@ -110,26 +150,9 @@ function irPrimeiraPagina(modulo){
 }
 
 function irUltimaPagina(modulo){
-
-    let total;
-
-    if(modulo==="multas"){
-
-        total=getMultasFiltradas().length;
-
-    }else{
-
-        total=db[modulo]?.length || 0;
-
-    }
-
-    PAGINACAO.paginas[modulo]=Math.max(
-        1,
-        Math.ceil(total/PAGINACAO.itensPorPagina)
-    );
-
+    const total = (fmListaPaginadaParaCadastro(modulo) || db[modulo] || []).length;
+    PAGINACAO.paginas[modulo] = Math.max(1, Math.ceil(total / PAGINACAO.itensPorPagina));
     renderModulo(modulo);
-
 }
 
 function getDadosPaginados(modulo) {
@@ -150,19 +173,8 @@ function getDadosPaginadosCustom(lista, modulo) {
 }
 
 function irParaUltimaPagina(modulo){
-    let total;
-
-if (modulo === 'multas') {
-    total = getMultasFiltradas().length;
-} else if (modulo === 'saidaVeiculos') {
-    total = getSaidaVeiculosFiltrados().length;
-} else {
-    total = db[modulo]?.length || 0;
-}
-    const totalPaginas = Math.ceil(total / PAGINACAO.itensPorPagina);
-
-    PAGINACAO.paginas[modulo] = totalPaginas > 0 ? totalPaginas : 1;
-
+    const total = (fmListaPaginadaParaCadastro(modulo) || db[modulo] || []).length;
+    PAGINACAO.paginas[modulo] = Math.max(1, Math.ceil(total / PAGINACAO.itensPorPagina));
 }
 
 function getMultasFiltradas() {
@@ -1102,7 +1114,7 @@ filtrados;
 if(modulo === 'combustivel'){
         if (typeof window.atualizarSelectsFiltros === 'function') { try { window.atualizarSelectsFiltros(); } catch (e) {} }
         const filtradosComb = typeof obterCombustiveisFiltrados === 'function' ? obterCombustiveisFiltrados() : (db.combustivel || []);
-        const dados = getDadosPaginadosCustom(filtradosComb, 'combustivel');
+        const dados = getDadosPaginadosCustom(obterCombustiveisFiltrados(true), 'combustivel');
         // O cupom anterior pode estar fora do filtro ou da página atual.
         const intervalosComb = typeof intervalosCombustivel === 'function'
             ? intervalosCombustivel(db.combustivel || []) : null;

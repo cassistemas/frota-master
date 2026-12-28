@@ -126,11 +126,12 @@
   function prontos() {
     return ['combustivel','veiculos','historicoKm'].every(function (m) { return typeof fmModuloCarregado !== 'function' || fmModuloCarregado(m); });
   }
+  var paginaCadastroLote;
   async function sincronizar() {
     if (ocupado) return;
     ocupado = true; desenhar();
     try {
-      var ok = await salvarNuvem(['combustivel','veiculos','historicoKm']);
+      var ok = await salvarNuvem(['combustivel','veiculos','historicoKm'], paginaCadastroLote);
       if (ok === false) throw new Error('Sem confirmação da gravação. Os itens continuam pendentes de sincronização; não importe novamente.');
       pendente = false;
       itens = itens.filter(function (x) { return !salvo(x); });
@@ -160,6 +161,9 @@
         el('c_idx').value = '';
         var registro = salvar('combustivel',Object.keys(dados),'c_idx',{combustivelPlanilha:true,dados:{ ccnpjPosto:x.cnpj, ctotal:x.totalCentavos/100, cimportacaoReferencia:x.referencia, cimportacaoArquivo:arquivo, cimportacaoAba:x.aba, cimportacaoLinha:x.linha, ccompetencia:D.competencia(x.data), cprodutoOriginal:x.produto, cimportacaoOriginal:x.original, ctotalConjuntoOriginal:x.totalConjuntoOriginal || 0 }});
         if (!registro) throw new Error('Um item não passou pela validação. Confira a prévia.');
+        if (typeof fmOpcoesPaginaCadastro === 'function') {
+          paginaCadastroLote = fmOpcoesPaginaCadastro('combustivel', '', registro);
+        }
         quantidade++;
       }
       if (quantidade) {

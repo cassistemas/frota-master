@@ -230,7 +230,8 @@ function salvarRevisao(){
         db.revisoes = window.fmDeduplicarLista("revisoes", db.revisoes, true).dados;
     }
 
-    salvarNuvem();
+    salvarNuvem(undefined, typeof fmOpcoesPaginaCadastro === 'function'
+        ? fmOpcoesPaginaCadastro('revisoes', idx, obj) : undefined);
 
     limparFormularioRevisao();
 
@@ -693,25 +694,8 @@ function renderRevisoes(){
 
     sincronizarRevisoes();
 
-    let lista = db.revisoes.filter(r => revisaoVeiculoAtivo(r));
-
-    lista.sort((a,b)=>{
-
-        const ordem={
-
-            "Vencida":0,
-
-            "Urgente":1,
-
-            "Atenção":2,
-
-            "Em Dia":3
-
-        };
-
-        return ordem[a.rstatus]-ordem[b.rstatus];
-
-    });
+    // A tabela segue a ordem de cadastro; a situação continua calculada acima.
+    const lista = db.revisoes.filter(r => revisaoVeiculoAtivo(r));
 
     document.getElementById("listaRevisoes").innerHTML =
 

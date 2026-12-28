@@ -130,6 +130,29 @@
     render(tbodyId);
   };
 
+  // Somente estas listas são preenchidas por salvar() em ordem de cadastro.
+  var LISTAS_CADASTRO = {
+    agendamentos: 'listaAgendamentos', ferias: 'listaFerias',
+    tacografo: 'listaTacografo', licencas: 'listaLicencas', revisoes: 'listaRevisoes'
+  };
+  window.FMPaginacaoUniversal = {
+    mostrarCadastro: function (modulo, registro) {
+      if (!Object.prototype.hasOwnProperty.call(LISTAS_CADASTRO, modulo)) return;
+      var salvo = (db[modulo] || []).find(function (item) {
+        return item === registro || (registro._rid && item && item._rid === registro._rid);
+      });
+      if (!salvo) return;
+      if (modulo === 'revisoes' && typeof revisaoVeiculoAtivo === 'function' && !revisaoVeiculoAtivo(salvo)) {
+        fmAvisarCadastroFiltrado();
+        return;
+      }
+      // Recalcula com as linhas atuais, inclusive se o módulo estava oculto
+      // quando o banco publicou o snapshot da gravação.
+      renderModulo(modulo);
+      window.proPaginar(LISTAS_CADASTRO[modulo], 'ultima');
+    }
+  };
+
   /* ---------- observa cada tabela e repagina sozinho ---------- */
   function observar(tbodyId) {
     var tb = document.getElementById(tbodyId);

@@ -3828,7 +3828,7 @@ function formatarDataBR(data){
 }
 </style>
 <script src="./diarias-paginacao.js?v=1"></script>
-<script src="./paginacao.js?v=20261209-diarias"></script>
+<script src="./paginacao.js?v=20261209-pagina-cadastro"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
@@ -4554,7 +4554,7 @@ function ordenarFornecedores(){
 
     if(!db.fornecedores) db.fornecedores = [];
 
-    db.fornecedores.sort((a, b) =>
+    return db.fornecedores.slice().sort((a, b) =>
         (a.fnome || '').localeCompare((b.fnome || ''), 'pt-BR', { sensitivity: 'base' })
     );
 
@@ -4756,10 +4756,6 @@ if(mod === 'saidaVeiculos' && obj.svveiculo && obj.svkmretorno && !(contexto && 
         db[mod][idx] = obj;
     }
 
-    if(mod === 'fornecedores'){
-        ordenarFornecedores();
-    }
-
     // Lotes, cupons completos e reservas confirmam pelo escritor compartilhado.
     if(importacaoCombustivel || cupomCombustivel || (mod === 'saidaVeiculos' && contexto && contexto.reservaTransacao === true)) return obj;
 
@@ -4780,7 +4776,7 @@ if(mod === 'saidaVeiculos' && obj.svveiculo && obj.svkmretorno && !(contexto && 
 
     salvarNuvem(mod === "veiculos"
         ? ["veiculos", "historicoKm"].concat(modulosVinculadosAlterados)
-        : undefined);
+        : undefined, typeof fmOpcoesPaginaCadastro === 'function' ? fmOpcoesPaginaCadastro(mod, idx, obj) : undefined);
     if(pneusKmAtualizados){
         renderModulo('pneus');
         if(typeof renderDashboard === 'function') renderDashboard();
@@ -5373,7 +5369,7 @@ function salvarTacografo() {
         db.tacografo[idx] = obj;
     }
 
-    salvarNuvem();
+    salvarNuvem(undefined, typeof fmOpcoesPaginaCadastro === 'function' ? fmOpcoesPaginaCadastro('tacografo', idx, obj) : undefined);
     if (typeof sincronizarRevisoes === "function") sincronizarRevisoes();
     if (typeof PAGINACAO !== "undefined") {
         if (PAGINACAO.paginas.tacografo === undefined) PAGINACAO.paginas.tacografo = 1;
@@ -5526,10 +5522,13 @@ document.getElementById('ckm').value = km;
 
     // Só os módulos envolvidos no cupom entram neste envio. A mensagem local
     // acompanha também confirmações que cheguem depois do aviso de espera.
+    const paginaCupom = typeof fmOpcoesPaginaCadastro === 'function'
+        ? fmOpcoesPaginaCadastro('combustivel', idxAntesDeSalvar, registroSalvo) : undefined;
     const envioCupom = {};
     window.fmUltimoEnvioCupom = envioCupom;
     salvarNuvem(['combustivel'], { aoEstado: function(estado) {
         if (window.fmUltimoEnvioCupom !== envioCupom) return;
+        paginaCupom?.aoEstado(estado);
         const av = document.getElementById('cFotoAviso');
         if (!av) return;
         av.setAttribute('role', 'status');
@@ -5543,12 +5542,6 @@ document.getElementById('ckm').value = km;
         av.textContent = mensagens[estado] || mensagens.pendente;
     }});
 
-    // Abre a página da data lançada, inclusive para abastecimentos históricos.
-    const ordenados = obterCombustiveisFiltrados();
-    const posicao = ordenados.indexOf(registroSalvo);
-    if (typeof PAGINACAO !== 'undefined' && posicao >= 0) {
-        PAGINACAO.paginas.combustivel = Math.floor(posicao / PAGINACAO.itensPorPagina) + 1;
-    }
     renderModulo('combustivel');
     atualizarResumoCombustivel();
 
@@ -5562,22 +5555,23 @@ function filtrarCombustivel(){
     }
 }
 
-function obterCombustiveisFiltrados() {
-    let dados = Array.isArray(db.combustivel) ? [...db.combustivel] : [];
+function obterCombustiveisFiltrados(ordemCadastro = false) {
+    const dados = Array.isArray(db.combustivel) ? db.combustivel : [];
     const veiculo = document.getElementById('fcVeiculo')?.value || '';
     const tipo = document.getElementById('fcTipo')?.value || '';
     const inicio = document.getElementById('fcIni')?.value || '';
     const fim = document.getElementById('fcFim')?.value || '';
     const posto = (document.getElementById('fcPosto')?.value || '').trim().toLowerCase();
 
-    return dados.filter(c => {
+    const filtrados = dados.filter(c => {
         const data = c.cdata || '';
         return (!veiculo || c.cveiculo === veiculo) &&
             (!tipo || c.ctipo === tipo) &&
             (!inicio || data >= inicio) &&
             (!fim || data <= fim) &&
             (!posto || String(c.cposto || '').toLowerCase().includes(posto));
-    }).sort(compararDataCombustivel);
+    });
+    return ordemCadastro ? filtrados : filtrados.sort(compararDataCombustivel);
 }
 
 // Ordena cópias: os índices de edição e exclusão do banco permanecem intactos.
@@ -6210,7 +6204,7 @@ if(document.getElementById('agveiculo'))
 if(document.getElementById('agmotorista'))
     document.getElementById('agmotorista').innerHTML = mOpt;
 
-    const fOpt = '<option value="">Fornecedor...</option>' + (ordenarFornecedores(), db.fornecedores).map(f=>`<option value="${f.fnome}">${f.fnome}</option>`).join('');
+    const fOpt = '<option value="">Fornecedor...</option>' + ordenarFornecedores().map(f=>`<option value="${f.fnome}">${f.fnome}</option>`).join('');
     
     ['sveiculo','mveiculo','tveiculo','leveiculo','rveiculo','muveiculo'].forEach(id=>{if(document.getElementById(id)) document.getElementById(id).innerHTML=vOpt});
     if(document.getElementById('eplaca')) {
@@ -6274,11 +6268,8 @@ document.getElementById('listaFerias').innerHTML =
 
     db.ferias
 
-    // mantém índice original
+    // Mantém a ordem de cadastro e o índice usado pelas ações.
     .map((f, i) => ({ ...f, originalIndex: i }))
-
-    // ordena pela data
-    .sort((a, b) => new Date(a.feinicio) - new Date(b.feinicio))
 
     .map(f => `
 <tr>
@@ -8028,7 +8019,7 @@ limparForm(
 'mu_idx'
 )
 
-salvarNuvem()
+salvarNuvem(undefined, typeof fmOpcoesPaginaCadastro === 'function' ? fmOpcoesPaginaCadastro('multas', idx, obj) : undefined);
 
 
 }
@@ -8071,7 +8062,7 @@ function salvarTerceirosCustom(){
 
     renderModulo('terceiros');
 
-    salvarNuvem();
+    salvarNuvem(undefined, typeof fmOpcoesPaginaCadastro === 'function' ? fmOpcoesPaginaCadastro('terceiros', idx, obj) : undefined);
 
     limparForm(
         'terceiros',
@@ -8393,6 +8384,16 @@ function fazerLogin(){
     });
 }
 
+let usuarioNovoParaPaginar = '';
+
+function mostrarUltimoUsuarioAdmin(){
+    if(!usuarioNovoParaPaginar || typeof window.proPaginar !== 'function') return;
+    const linhas = document.getElementById('listaUsuarios')?.rows || [];
+    if(!Array.from(linhas).some(linha => linha.dataset.usuarioUid === usuarioNovoParaPaginar)) return;
+    usuarioNovoParaPaginar = '';
+    window.proPaginar('listaUsuarios', 'ultima');
+}
+
 function escutarUsuarios(){
 
     if(window.fmEscutaUsuarios || !usuarioLogado || usuarioLogado.tipo !== "admin") return;
@@ -8401,13 +8402,17 @@ function escutarUsuarios(){
     .onSnapshot(snapshot => {
 
         let html = "";
+        const usuarios = [];
+        snapshot.forEach(doc => usuarios.push({ id: doc.id, dados: doc.data() }));
+        // Cadastros antigos sem data mantêm a ordem original antes dos novos.
+        usuarios.sort((a, b) => (Number(a.dados.cadastradoEm) || 0) - (Number(b.dados.cadastradoEm) || 0));
 
-        snapshot.forEach(doc => {
+        usuarios.forEach(doc => {
 
-            let u = doc.data();
+            let u = doc.dados;
 
             html += `
-            <tr>
+            <tr data-usuario-uid="${doc.id}">
                 <td><b>${u.nome || '---'}</b><br><small>${u.email}</small></td>
                 <td>
                     <select onchange="alterarTipoUsuario('${doc.id}', this.value)">
@@ -8439,6 +8444,7 @@ Excluir
         });
 
         document.getElementById("listaUsuarios").innerHTML = html;
+        mostrarUltimoUsuarioAdmin();
 
     }, function(err){
         window.fmEscutaUsuarios = null;
@@ -8541,7 +8547,9 @@ async function criarUsuarioAdmin(){
 
         const auth2 = secondaryApp.auth();
         const {user} = await auth2.createUserWithEmailAndPassword(email, senha);
-        await dbCloud.collection("usuarios").doc(user.uid).set({nome, email, tipo, permissoes});
+        await dbCloud.collection("usuarios").doc(user.uid).set({nome, email, tipo, permissoes, cadastradoEm: Date.now()});
+        usuarioNovoParaPaginar = user.uid;
+        mostrarUltimoUsuarioAdmin();
         limparFormularioUsuarioAdmin();
         alert("Usuário criado com sucesso!");
         await auth2.signOut();
@@ -9021,15 +9029,11 @@ function salvarPneu(){
 
     if(idx === ''){
         db.pneus.push(obj);
-
-        // vai para última página
-        irParaUltimaPagina('pneus');
-
     } else {
         db.pneus[idx] = obj;
     }
 
-    salvarNuvem();
+    salvarNuvem(undefined, fmOpcoesPaginaCadastro('pneus', idx, obj));
 
     renderModulo('pneus');
 
@@ -9080,7 +9084,7 @@ function carregarPneuSelects(){
         fornecedores.innerHTML =
         '<option value=\"\">Selecione o fornecedor</option>' +
 
-        (ordenarFornecedores(), db.fornecedores).map(f =>
+        ordenarFornecedores().map(f =>
         `<option value=\"${f.fnome}\">${f.fnome}</option>`).join('');
 
     }
@@ -9334,7 +9338,6 @@ ${btnSet('agendamentos', i)}
             fmPreencher('femotorista', fmSelectMotoristas());
             fmLista('listaFerias', (db.ferias || [])
                 .map((f,i)=>({ ...f, originalIndex:i }))
-                .sort((a,b)=> new Date(a.feinicio) - new Date(b.feinicio))
                 .map(f=>`
 <tr>
 <td>${f.femotorista || '--'}</td>
@@ -9363,9 +9366,8 @@ function fmAtualizarFiltrosManutencao(){
     try{
         const veic = '<option value="">Todos Veículos</option>' +
             (db.veiculos || []).map(v => `<option value="${v.vplaca}">${v.vplaca}</option>`).join('');
-        if(typeof ordenarFornecedores === 'function') ordenarFornecedores();
         const forn = '<option value="">Todos Fornecedores</option>' +
-            (db.fornecedores || []).map(f => `<option value="${f.fnome}">${f.fnome}</option>`).join('');
+            ordenarFornecedores().map(f => `<option value="${f.fnome}">${f.fnome}</option>`).join('');
         fmPreencher('filtroManVeiculo', veic);
         fmPreencher('filtroManFornecedor', forn);
     }catch(e){}
@@ -9378,9 +9380,8 @@ function fmAtualizarSelectsGerais(){
         const vOpt = fmSelectVeiculos();
         const mOpt = fmSelectMotoristas();
 
-        if(typeof ordenarFornecedores === 'function') ordenarFornecedores();
         const fOpt = '<option value="">Fornecedor...</option>' +
-            (db.fornecedores || []).map(f => `<option value="${f.fnome}">${f.fnome}</option>`).join('');
+            ordenarFornecedores().map(f => `<option value="${f.fnome}">${f.fnome}</option>`).join('');
 
         ['sveiculo','mveiculo','tveiculo','leveiculo','muveiculo','agveiculo','eplaca']
             .forEach(id => fmPreencher(id, vOpt));
@@ -9403,6 +9404,7 @@ renderModulo = function(modulo){
 
     fmAtualizarSelectsGerais();
 
+    if (window.FMFiltrosCadastros?.render(modulo)) return;
     oldRenderModulo(modulo);
 
     if(modulo === 'revisoes'){
@@ -9473,25 +9475,7 @@ renderModulo = function(modulo){
 
         carregarPneuSelects();
 
-        let lista = [...db.pneus];
-
-        const filtro = document.getElementById('filtroPneu')?.value?.toLowerCase() || '';
-        const veiculo = document.getElementById('filtroPVeiculo')?.value || '';
-        const status = document.getElementById('filtroPStatus')?.value || '';
-
-        lista = lista.filter(p => {
-
-            return (
-                (!filtro ||
-                p.pnumero.toLowerCase().includes(filtro) ||
-                p.pmarca.toLowerCase().includes(filtro))
-                &&
-                (!veiculo || p.pveiculo === veiculo)
-                &&
-                (!status || p.pstatus === status)
-            );
-
-        });
+        const lista = getPneusFiltrados();
 
         const totalPneus = db.pneus.length;
 
@@ -10055,7 +10039,6 @@ style="width:100%; height:400px; border:none;">
     if(typeof renderModulo === 'function' && typeof window.fmModuloCarregado === 'function' && window.fmModuloCarregado('revisoes')) renderModulo('revisoes');
     if(typeof renderModulo === 'function') renderModulo('veiculos');
     if(typeof window.fmSincronizarKmVeiculo === 'function') window.fmSincronizarKmVeiculo();
-    if(temFiltro('veiculos')) pintar('veiculos', linhas('veiculos'), true);
     alert(`KM do veículo ${d(veiculo.vplaca)} atualizado para ${novoKm.toLocaleString('pt-BR')} km.`);
   };
 
@@ -10068,34 +10051,33 @@ style="width:100%; height:400px; border:none;">
     const tb = document.getElementById(cfg.tbody);
     if(!tb) return;
     tb.innerHTML = html || `<tr><td colspan="12" class="text-center text-muted">Nenhum registro encontrado</td></tr>`;
+    const lista = filtrando ? linhas(mod, true) : [];
     const pag = document.getElementById(cfg.pag);
-    if(pag) pag.style.display = filtrando ? 'none' : '';
+    if(pag) { pag.style.display = ''; renderPaginacaoCustom(lista, mod, cfg.pag); }
     const cont = document.getElementById('contFiltro_'+mod);
-    if(cont) cont.textContent = filtrando ? (html ? (html.match(/<tr/g)||[]).length + ' registro(s) encontrado(s)' : '0 registro(s)') : '';
-    if(mod === 'combustivel' && typeof atualizarResumoCombustivel === 'function'){
-      atualizarResumoCombustivel();
-    }
+    if(cont) cont.textContent = filtrando ? lista.length + ' registro(s) encontrado(s)' : '';
   }
 
-  function linhas(mod){
+  function linhas(mod, somenteRegistros = false){
+    const paginar = (itens, chave, montar) => somenteRegistros ? itens.map(item => item[chave]) :
+      getDadosPaginadosCustom(itens, mod).map(montar).join('');
     const base = Array.isArray(DB()[mod]) ? DB()[mod] : [];
 
     if(mod === 'fornecedores'){
       const emp=v('ffEmpresa'), resp=v('ffResp'), cnpj=v('ffCnpj'), cid=v('ffCidade'), uf=v('ffUf');
-      return base.map((f,i)=>({f,i}))
+      return paginar(base.map((f,i)=>({f,i}))
         .filter(({f}) =>
           (contem(f.fnome,emp) || contem(f.ffantasia,emp)) &&
           contem(f.fresp,resp) &&
           contem(f.fcnpj,cnpj) &&
           contem(f.fcidade,cid) &&
-          contem(f.fuf,uf))
-        .map(({f,i}) => `<tr><td><b>${d(f.fnome)}</b></td><td>${d(f.ffantasia)}</td><td>${d(f.fresp)}</td><td>${d(f.fcnpj)}</td><td>${d(f.ftel)}</td><td>${d(f.femail)}</td><td>${d(f.fcidade)}</td><td>${d(f.fuf)}</td>${acoes(mod,i)}</tr>`)
-        .join('');
+          contem(f.fuf,uf)), 'f',
+        ({f,i}) => `<tr><td><b>${d(f.fnome)}</b></td><td>${d(f.ffantasia)}</td><td>${d(f.fresp)}</td><td>${d(f.fcnpj)}</td><td>${d(f.ftel)}</td><td>${d(f.femail)}</td><td>${d(f.fcidade)}</td><td>${d(f.fuf)}</td>${acoes(mod,i)}</tr>`);
     }
 
     if(mod === 'motoristas'){
       const nome=v('fmNome'), cpf=v('fmCpf'), cat=v('fmCat'), st=v('fmStatus'), ate=iso(v('fmVencCnhAte'));
-      return base.map((m,i)=>({m,i}))
+      return paginar(base.map((m,i)=>({m,i}))
         .filter(({m}) => {
           if(!contem(m.motNome,nome)) return false;
           if(!(contem(m.motCpf,cpf) || contem(m.mcnh,cpf))) return false;
@@ -10103,15 +10085,14 @@ style="width:100%; height:400px; border:none;">
           if(st && t(m.motStatus) !== t(st)) return false;
           if(ate){ const vc = iso(m.motVencCnh); if(!vc || vc > ate) return false; }
           return true;
-        })
-        .map(({m,i}) => `<tr><td>${d(m.motNome)}</td><td>${d(m.motCpf)}</td><td>${d(m.motCnh)}</td><td>${d(m.mcnh)}</td><td>${d(m.motTel)}</td><td>${d(m.motVencCnh)}</td><td>${d(m.motVencTox)}</td><td>${d(m.motInicio)} às ${d(m.motFim)}</td><td>${fmSeletorStatusManual('motoristas',i,m.motStatus,'fm-status-motorista')}</td>${acoes(mod,i)}</tr>`)
-        .join('');
+        }), 'm',
+        ({m,i}) => `<tr><td>${d(m.motNome)}</td><td>${d(m.motCpf)}</td><td>${d(m.motCnh)}</td><td>${d(m.mcnh)}</td><td>${d(m.motTel)}</td><td>${d(m.motVencCnh)}</td><td>${d(m.motVencTox)}</td><td>${d(m.motInicio)} às ${d(m.motFim)}</td><td>${fmSeletorStatusManual('motoristas',i,m.motStatus,'fm-status-motorista')}</td>${acoes(mod,i)}</tr>`);
     }
 
     if(mod === 'veiculos'){
       const pl=v('fvPlaca'), mo=v('fvModelo'), mt=v('fvMotorista'), st=v('fvStatus');
       const kmin=v('fvKmMin'), kmax=v('fvKmMax');
-      return base.map((x,i)=>({x,i}))
+      const filtrados = base.map((x,i)=>({x,i}))
         .filter(({x}) => {
           if(!contem(x.vplaca,pl)) return false;
           if(!contem(x.vmodelo,mo)) return false;
@@ -10120,7 +10101,9 @@ style="width:100%; height:400px; border:none;">
           if(kmin !== '' && num(x.vkm) < num(kmin)) return false;
           if(kmax !== '' && num(x.vkm) > num(kmax)) return false;
           return true;
-        })
+        });
+      if(somenteRegistros) return filtrados.map(({x}) => x);
+      return getDadosPaginadosCustom(filtrados, mod)
         .map(({x,i}) => `<tr><td><b>${d(x.vplaca)}</b></td><td>${d(x.vmodelo)}</td><td>${d(x.vtipo)}</td><td>${d(x.vkminicial)}</td><td>${d(x.vkm)}</td><td>${fmKmTotalVeiculo(x).toLocaleString('pt-BR')}</td><td>${d(x.vmotorista)}</td><td>${d(x.vpbt)}</td><td>${d(x.vtara)}</td><td>${d(x.vpliquido)}</td><td>${d(x.vm3)}</td><td>${d(x.vmedidas)}</td><td>${fmSeletorStatusVeiculo(x,i)}</td>${acoes(mod,i)}</tr>`)
         .join('');
     }
@@ -10146,11 +10129,22 @@ style="width:100%; height:400px; border:none;">
     return '';
   }
 
+  window.FMFiltrosCadastros = {
+    lista(mod) {
+      return mod !== 'combustivel' && MAPA[mod] && temFiltro(mod) ? linhas(mod, true) : null;
+    },
+    render(mod) {
+      if(mod === 'combustivel' || !MAPA[mod] || !temFiltro(mod)) return false;
+      pintar(mod, linhas(mod), true);
+      return true;
+    }
+  };
+
   window.aplicarFiltrosModulo = function(mod){
     if(!MAPA[mod]) return;
-    if(mod === 'combustivel' && typeof renderModulo === 'function'){ if(typeof PAGINACAO!=='undefined'&&PAGINACAO.paginas) PAGINACAO.paginas.combustivel=1; renderModulo('combustivel'); if(typeof atualizarResumoCombustivel==='function') atualizarResumoCombustivel(); return; }
     if(!temFiltro(mod)) return window.limparFiltrosModulo(mod);
-    pintar(mod, linhas(mod), true);
+    PAGINACAO.paginas[mod] = 1;
+    renderModulo(mod);
   };
 
   window.limparFiltrosModulo = function(mod){
@@ -10346,7 +10340,7 @@ style="width:100%; height:400px; border:none;">
 <script src="./estoque-pro.js?v=20261110-competencia"></script>
 <script src="./terceiros-local.js?v=1"></script>
 <script src="./pneus-frota.js?v=20261112-diagnostico-vinculo"></script>
-<script src="./pneus-sync.js?v=20261113-km-automatico"></script>
+<script src="./pneus-sync.js?v=20261209-pagina-cadastro"></script>
 <script src="./pneus-lote.js?v=20261110-competencia"></script>
 <script src="./login-senha.js?v=20260906-2"></script>
 <script src="./card-base-data.js?v=20260907-2"></script>

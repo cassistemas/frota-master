@@ -20,10 +20,14 @@
       ? window.listaEstoque()
       : (Array.isArray(base().estoque) ? base().estoque : (base().estoque = []));
   }
-  function gravar() {
-    if (window.fmPneusLoteAtivo) return; // o lote grava tudo de uma vez ao final
+  var paginaCadastroLote;
+  function gravar(opcoes) {
+    if (window.fmPneusLoteAtivo) {
+      if (opcoes) paginaCadastroLote = opcoes;
+      return; // o lote grava tudo de uma vez ao final
+    }
     if (typeof window.persistirEstoque === "function") window.persistirEstoque();
-    if (typeof salvarNuvem === "function") return salvarNuvem(['pneus','eventosPneus']);
+    if (typeof salvarNuvem === "function") return salvarNuvem(['pneus','eventosPneus'], opcoes);
   }
   function n(v) {
     if (typeof v === "number") return v;
@@ -285,7 +289,12 @@
     }
   }
   window.sincronizarPneuEstoque = sincronizar;
-  window.fmPneusGravarTudo = function () { window.fmPneusLoteAtivo = false; return gravar(); };
+  window.fmPneusGravarTudo = function () {
+    window.fmPneusLoteAtivo = false;
+    var opcoes = paginaCadastroLote;
+    paginaCadastroLote = undefined;
+    return gravar(opcoes);
+  };
 
   /* Completa, uma vez por pneu, a saída do estoque e o evento de Pneus por KM
      que faltarem para pneus Em Uso já cadastrados. Não duplica o que existe. */
@@ -406,7 +415,6 @@
       garantirId(obj);
       registrar(obj, "Cadastro", "Pneu cadastrado com status " + (obj.pstatus || "--"));
       b.pneus.push(obj);
-      if (typeof irParaUltimaPagina === "function") irParaUltimaPagina("pneus");
     } else {
       obj.pdatacadastro = anterior.pdatacadastro || new Date().toISOString();
       obj.pid = anterior.pid || obj.pid;
@@ -439,7 +447,8 @@
     }
     window.FMPneusFrota.aplicar(plano);
 
-    gravar();
+    gravar(typeof fmOpcoesPaginaCadastro === 'function'
+      ? fmOpcoesPaginaCadastro('pneus', idx, obj) : undefined);
 
     if (typeof limparForm === "function") limparForm("pneus", campos, "p_idx");
     renderModulo("pneus");
