@@ -558,6 +558,7 @@
       etotal: quantidade * pos.custoMedio,
       eid: (idx !== "" && lista()[Number(idx)] && (lista()[Number(idx)].eid || lista()[Number(idx)]._rid)) || novoId()
     });
+    if (window.FMOperacao && !window.FMOperacao.validar(db, 'estoque', obj, anterior)) return false;
     var ponte = window.FMPneusFrota;
     if (!ponte || !ponte.prepararSaidaEstoque) {
       alert('A integração de pneus ainda não está disponível. Recarregue a página antes de registrar a saída.'); return;

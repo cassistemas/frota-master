@@ -103,6 +103,7 @@
     var s = lista.find(function (x) { return x.id === id; });
     var base = getDb(), fs = cloud();
     if (!s || !base || !fs) return;
+    if (window.FMOperacao && !window.FMOperacao.validar(base, 'saidaVeiculos', { placa: s.placa, motorista: s.solicitante })) return;
     var outras = lista.filter(function (x) { return x.id !== id; });
     var erro = R().validarSolicitacao(s, { veiculos: base.veiculos, saidas: base.saidaVeiculos, solicitacoes: outras, ignorarPassado: true });
     if (erro) { alert("Não é possível aprovar: " + erro); return; }

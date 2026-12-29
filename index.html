@@ -3828,7 +3828,7 @@ function formatarDataBR(data){
 }
 </style>
 <script src="./diarias-paginacao.js?v=1"></script>
-<script src="./paginacao.js?v=20261209-pagina-cadastro"></script>
+<script src="./paginacao.js?v=20261210-cadastros-inativos"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
@@ -4598,6 +4598,7 @@ function salvar(mod, campos, idCampo, contexto){
     if(idx !== "" && db[mod] && db[mod][Number(idx)]){
         obj = Object.assign({}, db[mod][Number(idx)], obj);
     }
+    if (window.FMOperacao && !window.FMOperacao.validar(db, mod, obj, idx === '' ? null : db[mod]?.[Number(idx)])) return false;
     if(mod === 'combustivel' && !(contexto && contexto.combustivelKmConfirmado) &&
        !confirmarKmCombustivel(obj, idx)) return false;
     var modulosVinculadosAlterados = [];
@@ -5354,6 +5355,7 @@ function salvarTacografo() {
     let idx = document.getElementById(idCampo).value;
     if(window.FMCompetenciaDespesas) campos = window.FMCompetenciaDespesas.camposFormulario('tacografo', campos);
     campos.forEach(c => obj[c] = document.getElementById(c).value);
+    if(window.FMOperacao && !window.FMOperacao.validar(db, 'tacografo', obj, idx === '' ? null : db.tacografo[Number(idx)])) return false;
     if(window.FMCompetenciaDespesas && !window.FMCompetenciaDespesas.validar('tacografo', obj)) return false;
     obj = Object.assign({}, idx === "" ? {} : db.tacografo[Number(idx)], obj);
     obj = fmPrepararRegistro('tacografo', obj, idx === "" ? null : db.tacografo[Number(idx)]);
@@ -6089,7 +6091,10 @@ function fmAlterarStatusManual(modulo, indice, novoStatus, seletor){
     Promise.resolve(salvarNuvem([modulo])).then(function(ok){
         if(ok === false) throw new Error('Falha ao salvar status');
         renderModulo(modulo);
-        if(modulo === 'motoristas' && typeof fmAtualizarSelectsGerais === 'function') fmAtualizarSelectsGerais();
+        if(modulo === 'motoristas'){
+            if(typeof fmAtualizarSelectsGerais === 'function') fmAtualizarSelectsGerais();
+            renderDashboard();
+        }
     }).catch(function(){
         lista[Number(indice)] = anterior;
         renderModulo(modulo);
@@ -6145,8 +6150,13 @@ function mudarStatusVeiculo(indice, novoStatus, seletor){
     // Alterar o status do veículo não deve criar nem atualizar pré-lançamentos financeiros.
     window.fmPularSincronizacaoPreUmaVez = true;
     const modulos = ['veiculos'].concat(detransAlterados.length ? ['detran'] : []);
-    Promise.resolve(salvarNuvem(modulos))
-        .then(function(){ renderModulo('veiculos'); })
+    Promise.resolve(salvarNuvem(modulos, { aoEstado(estado){
+        if(estado !== 'confirmado') return;
+        if(typeof fmAtualizarSelectsGerais === 'function') fmAtualizarSelectsGerais();
+        renderModulo('veiculos');
+        renderDashboard();
+    } }))
+        .then(function(){ if(seletor) seletor.disabled = false; })
         .catch(function(){
             db.veiculos[Number(indice)] = item;
             detransAlterados.forEach(function(registro){
@@ -6234,18 +6244,7 @@ if(document.getElementById('agmotorista'))
     renderDashboard();
     atualizarResumoCombustivel();
 
-    document.getElementById('listaMotoristas').innerHTML = db.motoristas.map((m,i)=>`
-<tr>
-<td>${m.motNome}</td>
-<td>${m.motCpf}</td>
-<td>${m.motCnh}</td>
-<td>${m.mcnh || '--'}</td>
-<td>${m.motTel || '--'}</td>
-<td>${m.motInicio || '--'} às ${m.motFim || '--'}</td>
-<td>${fmSeletorStatusManual('motoristas', i, m.motStatus, 'fm-status-motorista')}</td>
-${btnSet('motoristas',i)}
-</tr>
-`).join('');
+    renderMotoristas();
 
 // ===== FÉRIAS =====
 
@@ -6393,6 +6392,7 @@ function salvarEstoque() {
         eplaca: (document.getElementById('etipo').value === 'Saída') ? (document.getElementById('eplaca')?.value || '') : '',
         etotal: quantidade * valorUnitario
     };
+    if (window.FMOperacao && !window.FMOperacao.validar(db, 'estoque', objeto, idx === '' ? null : db.estoque[Number(idx)])) return false;
     fmPrepararRegistro('estoque', objeto, idx === '' ? null : db.estoque[Number(idx)]);
 
     const saldoAnterior = calcularResumoEstoque(
@@ -6767,10 +6767,12 @@ function renderDashboard(){
 ).length;
     document.getElementById('d_multas_count').innerText = multasPendentes;
     let alertas = [];
+    const placaForaDaOperacao = placa => window.FMOperacao?.placaVendida(db, placa);
+    const motoristaForaDaOperacao = nome => window.FMOperacao?.motoristaInativo(db, nome);
     // ALERTA DE FÉRIAS
 db.ferias.forEach(f => {
 
-    if(!f.feinicio || !f.fefim) return;
+    if(!f.feinicio || !f.fefim || motoristaForaDaOperacao(f.femotorista)) return;
 
     const hoje = new Date();
     const inicio = new Date(f.feinicio);
@@ -6790,7 +6792,7 @@ db.ferias.forEach(f => {
 // 📅 ALERTAS DE AGENDAMENTOS
 // ===============================
 db.agendamentos.forEach(a => {
-    if(!a.agdata) return;
+    if(!a.agdata || placaForaDaOperacao(a.agveiculo) || motoristaForaDaOperacao(a.agmotorista)) return;
 
     // Remove o alerta se não estiver "Agendado" (ex: ao concluir, ele some)
     if(a.agstatus !== "Agendado") return;
@@ -6824,7 +6826,7 @@ db.agendamentos.forEach(a => {
 
     const hoje = new Date();
     const analisar = (placa, tipo, data) => {
-        if(!data) return;
+        if(!data || placaForaDaOperacao(placa)) return;
         const d = new Date(data);
         const diff = (d - hoje) / 86400000;
         if(diff < 0) alertas.push(`<div class="alerta-item alerta-vencido"><b>${placa}</b>: ${tipo} VENCIDO</div>`);
@@ -6929,7 +6931,7 @@ const escaparSaida = valor => String(valor == null ? "" : valor).replace(/[&<>"'
 // A aprovação já grava uma Saída como Reservado, assim como o cadastro manual.
 // Lemos somente essas saídas para não duplicar o alerta da solicitação aprovada.
 (db.saidaVeiculos || []).forEach(s => {
-    if(!s) return;
+    if(!s || placaForaDaOperacao(s.svveiculo) || motoristaForaDaOperacao(s.svmotorista)) return;
     const status = String(s.svstatus || "").trim().toLowerCase();
     if(["finalizado", "cancelado", "cancelada"].includes(status)) return;
     const reservada = String(s.svreserva || "").trim().toLowerCase() === "reservado";
@@ -8005,6 +8007,7 @@ function importarBackup(event){
 
 function salvarRegistroMulta(obj,idx){
 
+if(window.FMOperacao && !window.FMOperacao.validar(db, 'multas', obj, idx === '' ? null : db.multas[Number(idx)])) return false;
 if(window.FMCompetenciaDespesas && !window.FMCompetenciaDespesas.validar('multas', obj)) return false;
 obj = Object.assign({}, idx === '' ? {} : db.multas[Number(idx)], obj);
 obj = fmPrepararRegistro('multas', obj, idx === '' ? null : db.multas[Number(idx)])
@@ -8048,6 +8051,7 @@ function salvarTerceirosCustom(){
     terstatus: document.getElementById('terstatus').value,
     terobs: document.getElementById('terobs').value
 };
+    if (window.FMOperacao && !window.FMOperacao.validar(db, 'terceiros', obj, idx === '' ? null : db.terceiros[Number(idx)])) return false;
     fmPrepararRegistro('terceiros', obj, idx === '' ? null : db.terceiros[Number(idx)]);
 
     if(idx === ''){
@@ -9025,6 +9029,7 @@ function salvarPneu(){
     };
 
     const idx = document.getElementById('p_idx').value;
+    if (window.FMOperacao && !window.FMOperacao.validar(db, 'pneus', obj, idx === '' ? null : db.pneus[Number(idx)])) return false;
     obj = fmPrepararRegistro('pneus', obj, idx === '' ? null : db.pneus[Number(idx)]);
 
     if(idx === ''){
@@ -9404,7 +9409,7 @@ renderModulo = function(modulo){
 
     fmAtualizarSelectsGerais();
 
-    if (window.FMFiltrosCadastros?.render(modulo)) return;
+    if (modulo !== 'veiculos' && modulo !== 'motoristas' && window.FMFiltrosCadastros?.render(modulo)) return;
     oldRenderModulo(modulo);
 
     if(modulo === 'revisoes'){
@@ -10333,6 +10338,7 @@ style="width:100%; height:400px; border:none;">
     }
 })();
 </script>
+<script src="./cadastros-operacionais.js?v=1"></script>
 <script src="./registro-usuario.js?v=5"></script>
 <script src="./paginacao-universal.js?v=4-fretes-ultima-pagina"></script>
 <script src="./relatorios-universal.js?v=20261202-botoes-padrao"></script>

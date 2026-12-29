@@ -33,6 +33,35 @@ function getPneusFiltrados() {
         (!veiculo || p.pveiculo === veiculo) && (!status || p.pstatus === status));
 }
 
+const fmExibirInativos = { veiculos: false, motoristas: false };
+
+function fmCadastroInativo(modulo, item) {
+    const status = modulo === 'veiculos' ? item?.vstatus : item?.motStatus;
+    return String(status || '').trim().toUpperCase() === (modulo === 'veiculos' ? 'VENDIDO' : 'INATIVO');
+}
+
+function fmAbaCadastros(modulo, tabelaId) {
+    const tabela = document.getElementById(tabelaId)?.closest?.('table');
+    if (!tabela) return;
+    let abas = document.getElementById('fmAbasCadastro-' + modulo);
+    if (!abas) {
+        abas = document.createElement('div');
+        abas.id = 'fmAbasCadastro-' + modulo;
+        abas.className = 'd-flex gap-2 mb-2';
+        const alvo = tabela.closest('.table-responsive') || tabela;
+        alvo.before(abas);
+    }
+    abas.innerHTML = [false, true].map(inativos => `<button type="button" class="btn btn-sm ${fmExibirInativos[modulo] === inativos ? 'btn-primary' : 'btn-outline-secondary'}" aria-pressed="${fmExibirInativos[modulo] === inativos}" onclick="fmTrocarAbaCadastros('${modulo}',${inativos})">${inativos ? 'Inativos' : 'Ativos'}</button>`).join('');
+}
+
+function fmTrocarAbaCadastros(modulo, inativos) {
+    if (fmExibirInativos[modulo] === inativos) return;
+    fmExibirInativos[modulo] = inativos;
+    PAGINACAO.paginas[modulo] = 1;
+    renderModulo(modulo);
+    document.getElementById('fmAbasCadastro-' + modulo)?.querySelector('[aria-pressed="true"]')?.focus();
+}
+
 // Usa a mesma lista que o usuário vê; o total bruto não serve quando há filtros.
 function fmListaPaginadaParaCadastro(modulo) {
     switch (modulo) {
@@ -43,7 +72,11 @@ function fmListaPaginadaParaCadastro(modulo) {
         case 'diarias': return getDiariasFiltradas();
         case 'combustivel': return obterCombustiveisFiltrados(true);
         case 'pneus': return getPneusFiltrados();
-        case 'veiculos': case 'motoristas': case 'fornecedores':
+        case 'veiculos': case 'motoristas': {
+            const lista = window.FMFiltrosCadastros?.lista(modulo) || db[modulo] || [];
+            return lista.filter(item => fmCadastroInativo(modulo, item) === !!fmExibirInativos[modulo]);
+        }
+        case 'fornecedores':
             return window.FMFiltrosCadastros?.lista(modulo) || db[modulo] || [];
         default: return null;
     }
@@ -825,7 +858,8 @@ if (!PAGINACAO.paginas[modulo]) {
     const btnSet = (m,i) => `<td class="veiculos-acoes-celula"><div class="veiculos-acoes">${m === 'veiculos' ? `<button class="btn-edit btn-km-veiculo" type="button" title="Atualizar quilometragem" aria-label="Atualizar quilometragem" onclick="atualizarKmVeiculo(${i})">🛣 <span>KM</span></button><button class="btn-edit btn-historico-km" type="button" title="Ver histórico de KM" aria-label="Ver histórico de KM" onclick="abrirHistoricoKmVeiculo(${i})">◷</button>` : ''}<button class="btn-edit" type="button" title="Editar veículo" aria-label="Editar veículo" onclick="editar('${m}',${i})">✎</button><button class="btn-del" type="button" title="Excluir veículo" aria-label="Excluir veículo" onclick="deletar('${m}',${i})">✕</button></div></td>`;
 
     if(modulo === 'veiculos'){
-        const dados = getDadosPaginados('veiculos');
+        fmAbaCadastros('veiculos', 'listaVeiculos');
+        const dados = getDadosPaginadosCustom(fmListaPaginadaParaCadastro('veiculos'), 'veiculos');
 
         document.getElementById('listaVeiculos').innerHTML =
         dados.map(v=>{
@@ -847,8 +881,8 @@ if (!PAGINACAO.paginas[modulo]) {
             <td style="color:#212529;font-weight:700;">
     ${v.vmedidas || '--'}
 </td>
-            <td>${typeof fmSeletorStatusVeiculo === 'function' ? fmSeletorStatusVeiculo(v, realIndex) : (v.vstatus || 'Ativo')}</td>
-            ${btnSet('veiculos', realIndex)}
+            <td>${fmCadastroInativo('veiculos', v) ? 'Vendido' : (typeof fmSeletorStatusVeiculo === 'function' ? fmSeletorStatusVeiculo(v, realIndex) : (v.vstatus || 'Ativo'))}</td>
+            ${fmCadastroInativo('veiculos', v) ? `<td><button type="button" class="btn btn-sm btn-outline-primary" onclick="mudarStatusVeiculo(${realIndex},'Ativo',this)">Reativar</button> <button type="button" class="btn-edit" title="Ver histórico de KM" aria-label="Ver histórico de KM" onclick="abrirHistoricoKmVeiculo(${realIndex})">◷</button></td>` : btnSet('veiculos', realIndex)}
             </tr>
             `;
         }).join('');

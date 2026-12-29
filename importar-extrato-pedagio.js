@@ -211,6 +211,7 @@
     box.hidden = false;
   }
   async function gravar(registro, operacao) {
+    if (window.FMOperacao && !window.FMOperacao.validar(db, 'custos', registro, null)) return;
     salvando = operacao;
     mensagem = 'Salvando no banco… ' + registro.veiculo + ': aguarde a confirmação.';
     desenhar();

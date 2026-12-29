@@ -23,6 +23,7 @@ function obterAlertasMotoristas(){
     let alertas=[];
 
     db.motoristas.forEach(m=>{
+        if (String(m.motStatus || '').trim().toUpperCase() === 'INATIVO') return;
 
         const diasCNH=diasRestantes(m.motVencCnh);
 
@@ -94,7 +95,8 @@ function atualizarDashboardMotoristas(){
 
 function renderMotoristas() {
 
-    const dados = getDadosPaginados('motoristas');
+    fmAbaCadastros('motoristas', 'listaMotoristas');
+    const dados = getDadosPaginadosCustom(fmListaPaginadaParaCadastro('motoristas'), 'motoristas');
     const corpoTabela = document.getElementById('listaMotoristas');
 
     corpoTabela.innerHTML = '';
@@ -121,10 +123,11 @@ function renderMotoristas() {
             <td>${formatarDataBR(m.motVencCnh)}</td>
             <td>${formatarDataBR(m.motVencTox)}</td>
             <td>${horario}</td>
-            <td>${fmSeletorStatusManual('motoristas', realIndex, status, 'fm-status-motorista')}</td>
-            <td>
-                <button class="btn-edit" onclick="editar('motoristas',${realIndex})">✎</button>
-                <button class="btn-del" onclick="deletar('motoristas',${realIndex})">✕</button>
+            <td>${fmCadastroInativo('motoristas', m) ? 'Inativo' : fmSeletorStatusManual('motoristas', realIndex, status, 'fm-status-motorista')}</td>
+            <td>${fmCadastroInativo('motoristas', m)
+                ? `<button type="button" class="btn btn-sm btn-outline-primary" onclick="fmAlterarStatusManual('motoristas',${realIndex},'Ativo',this)">Reativar</button>`
+                : `<button class="btn-edit" onclick="editar('motoristas',${realIndex})">✎</button>
+                   <button class="btn-del" onclick="deletar('motoristas',${realIndex})">✕</button>`}
             </td>
         `;
 
