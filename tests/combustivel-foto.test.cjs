@@ -81,6 +81,33 @@ test('usa modelo fixo, JSON e mantém valores separados de combustível e ARLA',
   assert.equal(res.dados.conferido, true);
 });
 
+test('mostra a soma do combustível e do ARLA logo abaixo do posto, sem alterar os valores dos itens', async () => {
+  const cupom = { ...dados(), litros: 228.9, total: 1373.40,
+    arla: { litros: 18.023, valorLitro: 3, total: 54.07 } };
+  const a = ambiente({ resposta: { ok: true, json: async () => ({ dados: cupom }) } });
+  const { dados: leitura } = await a.lerIA(a.contexto, () => {});
+  const r = a.preencher(leitura), i = r.lidos.indexOf('Posto: Posto Teste');
+  assert.ok(i >= 0);
+  assert.equal(r.lidos[i + 1], 'Total do cupom (combustível + ARLA): R$ 1.427,47');
+  assert.equal(leitura.total, 1373.40);
+  assert.equal(leitura.arla.total, 54.07);
+});
+
+test('OCR local soma os itens legíveis sem somar ARLA novamente ao total do rodapé', () => {
+  const a = ambiente();
+  const legivel = a.extrair('POSTO TESTE\nDIESEL S10 100,000 L 6,00 600,00\nARLA 32 10,000 L 3,00 30,00\nVALOR TOTAL 630,00');
+  assert.ok(a.preencher(legivel).lidos.includes('Total do cupom (combustível + ARLA): R$ 630,00'));
+  const incompleto = a.extrair('POSTO TESTE\nDIESEL S10\nARLA 32 10,000 L 3,00 30,00\nVALOR TOTAL 630,00');
+  assert.ok(a.preencher(incompleto).lidos.includes('Total do cupom (combustível + ARLA): Não foi possível calcular com os valores lidos'));
+});
+
+test('cupom de um único produto mostra apenas o total desse produto', () => {
+  const a = ambiente();
+  assert.ok(a.preencher({ ...dados(), arla: null }).lidos.includes('Total do cupom: R$ 600,00'));
+  const arla = a.extrair('POSTO TESTE\nARLA 32 10,000 L 3,00 30,00\nVALOR TOTAL 30,00');
+  assert.ok(a.preencher(arla).lidos.includes('Total do cupom: R$ 30,00'));
+});
+
 test('erro do Gemini não inicia cascata de outros modelos; alternativa reutiliza o JPEG', async () => {
   const resposta = { ok: false, status: 503, json: async () => ({}) }, a = ambiente({ resposta });
   await assert.rejects(a.lerGeminiDireto(a.contexto, () => {}), /503/);

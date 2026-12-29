@@ -173,6 +173,7 @@
     });
     if (produto) {
       d.litros = produto.l; d.valorLitro = produto.u; d.total = produto.t; d.conferido = true;
+      d.totalItemLido = produto.t;
       if (/S\s*10|S10|S1O/.test(produto.linha)) d.tipo = 'Diesel S10';
       else if (/S\s*500|S500|S5OO/.test(produto.linha)) d.tipo = 'Diesel S500';
       else if (/DIESEL/.test(produto.linha)) d.tipo = 'Diesel S500';
@@ -217,7 +218,8 @@
     if ((!destino.placas || !destino.placas.length) && novo.placas && novo.placas.length) destino.placas = novo.placas.slice();
     if (novo.conferido && (!destino.conferido || !destino.litros)) {
       destino.litros = novo.litros; destino.valorLitro = novo.valorLitro; destino.total = novo.total; destino.conferido = true; destino.divergente = false;
-    }
+      destino.totalItemLido = novo.totalItemLido;
+    } else if (novo.totalItemLido && novo.totalItemLido === destino.total) destino.totalItemLido = novo.totalItemLido;
     if (!destino.arla && novo.arla) destino.arla = novo.arla;
     if (novo.tipo && novo.tipo !== 'Arla32' && (!destino.tipo || destino.tipo === 'Arla32' || (destino.tipo === 'Diesel S500' && novo.tipo === 'Diesel S10'))) destino.tipo = novo.tipo;
     return destino;
@@ -290,6 +292,7 @@
     if (xa && n(xa.litros) && n(xa.total)) d.arla = { litros: n(xa.litros), valorLitro: n(xa.valorLitro) || Math.round(n(xa.total) / n(xa.litros) * 1000) / 1000, total: n(xa.total) };
     if (d.tipo === 'Arla32') d.arla = null;
     if (!d.litros && d.arla) { d.tipo = 'Arla32'; d.litros = d.arla.litros; d.valorLitro = d.arla.valorLitro; d.total = d.arla.total; d.arla = null; }
+    d.totalItemLido = d.total; // Na resposta da IA, total é da linha do produto, não do rodapé.
     if (!d.litros && !d.total && !d.data) throw new Error('cupom não reconhecido');
     return { dados: d, canvas: canvas };
   }
@@ -442,6 +445,15 @@
 
   /* ---------- Preencher formulário e mostrar conferência ---------- */
   function br(v, casas) { return Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: casas || 2 }); }
+  function totalCupomParaConferencia(d) {
+    var temArlaSeparado = d.arla && d.tipo !== 'Arla32';
+    // Se houve leitura separada de ARLA, só some a um total identificado como de um item.
+    var principal = temArlaSeparado ? d.totalItemLido : (d.tipo === 'Arla32' && d.arla ? d.arla.total : d.total);
+    var arla = temArlaSeparado ? d.arla.total : 0;
+    if (!Number.isFinite(principal) || principal <= 0 || (temArlaSeparado && (!Number.isFinite(arla) || arla <= 0))) return 'Não foi possível calcular com os valores lidos';
+    var centavos = Math.round(principal * 100) + Math.round(arla * 100);
+    return 'R$ ' + br(centavos / 100);
+  }
   function preencher(d) {
     var lidos = [], faltam = [], conferir = [];
     function set(id, v) { var c = el(id); if (!c) return; c.value = v; c.dispatchEvent(new Event('input', { bubbles: true })); c.dispatchEvent(new Event('change', { bubbles: true })); if (c._flatpickr) c._flatpickr.setDate(v, false); }
@@ -453,9 +465,9 @@
     if (d.tipo) { set('ctipo', d.tipo); if (el('ctipo') && el('ctipo').value !== d.tipo) conferir.push('tipo "' + d.tipo + '" não existe na lista'); else lidos.push('Combustível: ' + d.tipo); } else faltam.push('tipo de combustível');
     if (d.litros) { set('clitros', String(d.litros)); lidos.push('Litros: ' + br(d.litros, 3)); } else faltam.push('litros');
     if (d.valorLitro) { var vl = el('cvalorlitro'); if (vl) { vl.value = br(d.valorLitro, 3); vl.dispatchEvent(new Event('input', { bubbles: true })); } lidos.push('Valor/L: R$ ' + br(d.valorLitro, 3)); } else faltam.push('valor por litro');
-    if (d.total) lidos.push('Total do cupom: R$ ' + br(d.total));
+    if (d.totalItemLido && d.arla && d.tipo !== 'Arla32') lidos.push('Total do combustível: R$ ' + br(d.totalItemLido));
     if (d.conferido) lidos.push('Conta conferida: litros × valor/L = total');
-    if (d.divergente) conferir.push('litros × valor/L não bate com o total do cupom');
+    if (d.divergente) conferir.push('litros × valor/L não bate com o valor lido');
     if (d.km) { set('ckm', d.km); lidos.push('KM: ' + d.km); } else faltam.push('KM atual');
     window.fmArlaPendente = null;
     if (window.fmLimparArla) window.fmLimparArla();
@@ -465,6 +477,8 @@
       lidos.push('ARLA 32 no mesmo cupom: ' + br(d.arla.litros, 3) + ' L × R$ ' + br(d.arla.valorLitro, 3) + ' = R$ ' + br(d.arla.total) + ' — preenchido nos campos do ARLA; salva junto com o combustível');
     }
     if (d.posto) { set('cposto', d.posto); lidos.push('Posto: ' + d.posto + (d.cnpj ? ' (CNPJ ' + d.cnpj + ')' : '')); } else faltam.push('posto');
+    var rotuloTotal = d.arla && d.tipo !== 'Arla32' ? 'Total do cupom (combustível + ARLA)' : 'Total do cupom';
+    lidos.push(rotuloTotal + ': ' + totalCupomParaConferencia(d));
     return { lidos: lidos, faltam: faltam, conferir: conferir };
   }
   // Preenche o lançamento do ARLA 32 com os mesmos dados do cupom (veículo, data, KM, posto)
