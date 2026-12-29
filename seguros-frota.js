@@ -325,11 +325,16 @@
         Object.keys(camposAno).forEach(k => { campo(k).value = anoCadastrado(d, k); });
         atualizarFipeForm();
     }
+    function placaInativa(valor) {
+        const p = placa(valor);
+        return !!p && veiculos().some(v => placa(v.vplaca) === p && texto(v.vstatus).toUpperCase() === 'VENDIDO');
+    }
     function preencherPlacas(atual) {
+        if (placaInativa(atual)) atual = '';
         const vistos = new Set();
         const opcoes = veiculos().filter(v => {
             const p = placa(v.vplaca);
-            if (!p || vistos.has(p)) return false;
+            if (!p || vistos.has(p) || placaInativa(p)) return false;
             vistos.add(p);
             return true;
         }).slice().sort((a,b) => texto(a.vplaca).localeCompare(texto(b.vplaca), 'pt-BR'));
@@ -529,7 +534,7 @@
     function filtrados() {
         const p = placa(campo('fPlaca').value), s = chave(campo('fSeguradora').value);
         const ate = campo('fAte').value, alertaPrazo = campo('fPrazo').value;
-        return lista().filter(r => tipo(r) === aba && (!p || placa(r.sveiculo).includes(p)) &&
+        return lista().filter(r => !placaInativa(r.sveiculo) && tipo(r) === aba && (!p || placa(r.sveiculo).includes(p)) &&
             (usaFichaPorPlaca(aba) || ((!s || chave(r.sseguradora).includes(s)) && (!ate || r.svencimento && r.svencimento <= ate) &&
             (!alertaPrazo || prazo(r.svencimento)[0] === alertaPrazo))));
     }
@@ -577,11 +582,12 @@
         const registros = filtrados();
         const col = aba === 'segundo' ? colunas.segundo.filter(([k]) => k !== 'item' && !(k in camposAno)) : colunas[aba];
         const geral = lista();
-        renderResumo(geral);
+        const visiveis = geral.filter(r => !placaInativa(r.sveiculo));
+        renderResumo(visiveis);
         el('fmApolices').querySelectorAll('[data-seg-aba]').forEach(b => {
             const t = b.dataset.segAba;
             b.setAttribute('aria-pressed', String(t === aba));
-            b.textContent = `${tipos[t]} (${geral.filter(r => tipo(r) === t).length})`;
+            b.textContent = `${tipos[t]} (${visiveis.filter(r => tipo(r) === t).length})`;
         });
         const porPlaca = usaFichaPorPlaca(aba);
         ['fSeguradora','fAte','fPrazo'].forEach(k => { campo(k).parentElement.hidden = porPlaca; });

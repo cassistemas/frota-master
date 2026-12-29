@@ -6152,8 +6152,13 @@ function mudarStatusVeiculo(indice, novoStatus, seletor){
     const modulos = ['veiculos'].concat(detransAlterados.length ? ['detran'] : []);
     Promise.resolve(salvarNuvem(modulos, { aoEstado(estado){
         if(estado !== 'confirmado') return;
-        if(typeof fmAtualizarSelectsGerais === 'function') fmAtualizarSelectsGerais();
         renderModulo('veiculos');
+        fmRenderDocumentosVeiculos('tacografo');
+        fmRenderDocumentosVeiculos('licencas');
+        window.FMSegurosFrota?.render();
+        const abaFrota = document.querySelector('#custos .cus-tab.active')?.dataset.tab;
+        if(['quilometragem','analise','depreciacao'].includes(abaFrota)) window.renderCustosFrota?.(true);
+        if(abaFrota === 'depreciacao') window.renderResultadoFrota?.();
         renderDashboard();
     } }))
         .then(function(){ if(seletor) seletor.disabled = false; })
@@ -6169,6 +6174,28 @@ function mudarStatusVeiculo(indice, novoStatus, seletor){
 window.fmSeletorStatusVeiculo = fmSeletorStatusVeiculo;
 window.mudarStatusVeiculo = mudarStatusVeiculo;
 
+
+function fmPlacaDeVeiculoInativo(placa){
+    const chave = valor => String(valor || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const procurada = chave(placa);
+    return !!procurada && (db.veiculos || []).some(v => chave(v.vplaca) === procurada && String(v.vstatus || '').trim().toUpperCase() === 'VENDIDO');
+}
+
+function fmRenderDocumentosVeiculos(modulo){
+    const tacografo = modulo === 'tacografo';
+    const tabela = document.getElementById(tacografo ? 'listaTacografo' : 'listaLicencas');
+    if(!tabela) return;
+    tabela.innerHTML = (db[modulo] || []).map((item, i) => {
+        const placa = tacografo ? item.tveiculo : item.leveiculo;
+        if(fmPlacaDeVeiculoInativo(placa)) return '';
+        const acoes = `<td><button class="btn-edit" onclick="editar('${modulo}',${i})">✎</button><button class="btn-del" onclick="deletar('${modulo}',${i})">✕</button></td>`;
+        if(tacografo){
+            const periodo = item.tperiodo && item.tperiodounidade ? `${item.tperiodo} ${item.tperiodounidade}` : '<span class="text-muted">---</span>';
+            return `<tr><td>${placa || '--'}</td><td>${formatarDataBR(item.tdataafericao)}</td><td>${periodo}</td><td>${formatarVencimento(item.tvencimento)}</td><td><b>${item.tvalor || '--'}</b></td>${acoes}</tr>`;
+        }
+        return `<tr><td>${placa || '--'}</td><td>${item.numciv || '--'}</td><td>${formatarVencimento(item.venciv)}</td><td>${item.numcipp || '--'}</td><td>${formatarVencimento(item.vencipp)}</td><td>${window.fmExibirCompetenciaCiv(item.lecompetencia) || 'Pelo vencimento'}</td><td><b>${item.levalor || 'R$ 0,00'}</b></td>${acoes}</tr>`;
+    }).join('');
+}
 
 function renderTudo(){
 
@@ -6298,34 +6325,8 @@ document.getElementById('listaFerias').innerHTML =
    
     if(window.FMSegurosFrota) window.FMSegurosFrota.render();
     if(window.FMLicenciamento) window.FMLicenciamento.render();
-    document.getElementById('listaTacografo').innerHTML = db.tacografo.map((t,i)=>{
-        const periodoTexto = t.tperiodo && t.tperiodounidade ? `${t.tperiodo} ${t.tperiodounidade}` : '<span class="text-muted">---</span>';
-        return `<tr>
-            <td>${t.tveiculo || '--'}</td>
-            <td>${formatarDataBR(t.tdataafericao)}</td>
-            <td>${periodoTexto}</td>
-            <td>${formatarVencimento(t.tvencimento)}</td>
-            <td><b>${t.tvalor || '--'}</b></td>
-            ${btnSet('tacografo',i)}
-        </tr>`;
-    }).join('');
-    document.getElementById('listaLicencas').innerHTML =
-db.licencas.map((le,i)=>`
-<tr>
-    <td>${le.leveiculo || '--'}</td>
-
-    <td>${le.numciv || '--'}</td>
-    <td>${formatarVencimento(le.venciv)}</td>
-
-    <td>${le.numcipp || '--'}</td>
-    <td>${formatarVencimento(le.vencipp)}</td>
-
-    <td>${window.fmExibirCompetenciaCiv(le.lecompetencia) || 'Pelo vencimento'}</td>
-    <td><b>${le.levalor || 'R$ 0,00'}</b></td>
-
-    ${btnSet('licencas',i)}
-</tr>
-`).join('');
+    fmRenderDocumentosVeiculos('tacografo');
+    fmRenderDocumentosVeiculos('licencas');
 
 renderRevisoes();
 
@@ -9250,7 +9251,8 @@ function fmSelectMotoristas(){
 function fmPreencher(id, html){
     const el = document.getElementById(id);
     if(!el) return;
-    const atual = el.value;
+    const documentoVeicular = id === 'tveiculo' || id === 'leveiculo';
+    const atual = documentoVeicular && fmPlacaDeVeiculoInativo(el.value) ? '' : el.value;
     el.innerHTML = html;
     if(atual && !Array.from(el.options || []).some(o => o.value === atual)){
         const antiga = document.createElement('option');
@@ -9301,37 +9303,9 @@ ${btnSet('agendamentos', i)}
             return true;
         }
 
-        if(modulo === 'tacografo'){
-            fmPreencher('tveiculo', fmSelectVeiculos());
-            fmLista('listaTacografo', (db.tacografo || []).map((t,i)=>{
-                const periodoTexto = t.tperiodo && t.tperiodounidade
-                    ? `${t.tperiodo} ${t.tperiodounidade}`
-                    : '<span class="text-muted">---</span>';
-                return `<tr>
-                    <td>${t.tveiculo || '--'}</td>
-                    <td>${formatarDataBR(t.tdataafericao)}</td>
-                    <td>${periodoTexto}</td>
-                    <td>${formatarVencimento(t.tvencimento)}</td>
-                    <td><b>${t.tvalor || '--'}</b></td>
-                    ${btnSet('tacografo',i)}
-                </tr>`;
-            }).join(''));
-            return true;
-        }
-
-        if(modulo === 'licencas'){
-            fmPreencher('leveiculo', fmSelectVeiculos());
-            fmLista('listaLicencas', (db.licencas || []).map((le,i)=>`
-<tr>
-    <td>${le.leveiculo || '--'}</td>
-    <td>${le.numciv || '--'}</td>
-    <td>${formatarVencimento(le.venciv)}</td>
-    <td>${le.numcipp || '--'}</td>
-    <td>${formatarVencimento(le.vencipp)}</td>
-    <td>${window.fmExibirCompetenciaCiv(le.lecompetencia) || 'Pelo vencimento'}</td>
-    <td><b>${le.levalor || 'R$ 0,00'}</b></td>
-    ${btnSet('licencas',i)}
-</tr>`).join(''));
+        if(modulo === 'tacografo' || modulo === 'licencas'){
+            fmPreencher(modulo === 'tacografo' ? 'tveiculo' : 'leveiculo', fmSelectVeiculos());
+            fmRenderDocumentosVeiculos(modulo);
             return true;
         }
 
@@ -10358,11 +10332,11 @@ style="width:100%; height:400px; border:none;">
 <script src="./civ-competencia.js?v=20261009-1"></script>
 <script src="./competencia-despesas.js?v=20261110-compacta"></script>
 <script src="./licenciamento.js?v=8-conclusao"></script>
-<script src="./custos-frota.js?v=20261209-ultima-pagina"></script>
+<script src="./custos-frota.js?v=20261210-veiculos-inativos"></script>
 <script src="./exclusao-vinculada.js?v=5-seguros"></script>
 <script src="./pneus-veiculos.js?v=2-cadastro-em-uso"></script>
 <script src="./resultado-veiculos.js?v=1"></script>
-<script src="./resultado-frota.js?v=20261209-ultima-pagina"></script>
+<script src="./resultado-frota.js?v=20261210-veiculos-inativos"></script>
 <script src="./filtros-por-aba.js?v=20261206-comparativo-veiculos"></script>
 <script src="./resumo-filtros-frota.js?v=20261206-comparativo-veiculos"></script>
 <script src="./exportar-aba-frota.js?v=1"></script>
@@ -10407,5 +10381,5 @@ style="width:100%; height:400px; border:none;">
 <script src="./acoes-tabelas.js?v=1"></script>
 <script src="./terceiros-rolagem.js?v=1"></script>
 <link rel="stylesheet" href="./seguros-frota.css?v=16-tabela-segundo-risco">
-<script src="./seguros-frota.js?v=26-ultima-pagina"></script>
+<script src="./seguros-frota.js?v=27-veiculos-inativos"></script>
 </html>
