@@ -24,6 +24,7 @@ function ambiente(registros = [], resposta = {}) {
   vm.runInContext(codigo.replace('  /* ---------------- boot ---------------- */',
     '  window.salvarDetranTeste = salvarDetran;\n' +
     '  window.detalheDetranTeste = detalheHtml;\n' +
+    '  window.buscarDetranTeste = buscar;\n' +
     '  window.aplicarFipeTeste = function(p) { FIPE.atual = p; aplicarAnoFipe(); };\n' +
     '  /* ---------------- boot ---------------- */'), ctx);
   function el(id, valor = '') {
@@ -42,7 +43,50 @@ function registro(ref, valor, extras = {}) {
 }
 test('sintaxe válida e módulo carregado na página principal', () => {
   new vm.Script(ler('veiculos-detran.js'));
-  assert.match(ler('index.html'), /src="\.\/veiculos-detran\.js\?v=3-observacoes-fipe"/);
+  assert.match(ler('index.html'), /src="\.\/veiculos-detran\.js\?v=5-veiculos-inativos"/);
+});
+test('Consulta DETRAN oculta veículo vendido nas sugestões, lista e buscas, sem apagar o histórico', () => {
+  const consulta = registro('abril de 2026', 'R$ 98.500,00', { dtPlaca: 'ABC-1234', dtRenavam: '12345678901', dtSituacao: 'Ativo' });
+  const outra = registro('abril de 2026', 'R$ 98.500,00', { dtPlaca: 'DEF5678', dtSituacao: 'Vendido' });
+  const { ctx, el } = ambiente([consulta, outra]);
+  const veiculo = { vplaca: 'ABC1234', vstatus: 'Ativo' };
+  ctx.db.veiculos = [veiculo, { vplaca: 'DEF5678', vstatus: 'Indisponível' }];
+  ctx.document.createElement = () => ({ get outerHTML() { return `<option value="${this.value}"></option>`; } });
+  const lista = el('listaDetran'), sugestoes = el('dtListaPlacas');
+  el('paginacaoDetran');
+  const placa = el('dtBuscaPlaca'), renavam = el('dtBuscaRenavam');
+  const placaForm = el('dtPlaca'), indice = el('dt_idx'), status = el('dtStatus');
+  const antes = JSON.stringify(ctx.db.detran);
+  ctx.fmRenderConsultaDetran();
+  assert.match(lista.innerHTML, /ABC-1234/);
+  assert.match(sugestoes.innerHTML, /ABC1234/);
+  placa.value = 'ABC1234';
+  ctx.buscarDetranTeste();
+  assert.equal(placaForm.value, 'ABC-1234');
+
+  veiculo.vstatus = '  vendido  ';
+  ctx.fmRenderConsultaDetran();
+  assert.doesNotMatch(lista.innerHTML, /ABC-1234|12345678901/);
+  assert.doesNotMatch(sugestoes.innerHTML, /ABC1234/);
+  assert.match(lista.innerHTML, /editarDetran\(1\)/);
+  assert.match(sugestoes.innerHTML, /DEF5678/);
+  assert.equal(placaForm.value, '');
+  for (const [campo, valor] of [[placa, 'ABC-1234'], [renavam, '12345678901']]) {
+    campo.value = valor;
+    ctx.buscarDetranTeste();
+    assert.match(status.textContent, /Nenhum veículo ativo/);
+    assert.equal(placaForm.value, '');
+    assert.equal(indice.value, '');
+  }
+
+  veiculo.vstatus = 'Ativo';
+  ctx.fmRenderConsultaDetran();
+  assert.match(lista.innerHTML, /ABC-1234/);
+  assert.match(sugestoes.innerHTML, /ABC1234/);
+  renavam.value = '12345678901';
+  ctx.buscarDetranTeste();
+  assert.equal(placaForm.value, 'ABC-1234');
+  assert.equal(JSON.stringify(ctx.db.detran), antes);
 });
 test('olhinho separa observações da grade e mantém notas e comparativo em largura completa', () => {
   const { ctx, api } = ambiente();

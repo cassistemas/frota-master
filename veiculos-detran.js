@@ -593,7 +593,7 @@
   /* ---------------- busca ---------------- */
   function buscar() {
     var placa = norm(val("dtBuscaPlaca"));
-    var renavam = norm(val("dtBuscaRenavam"));
+    var renavam = normRenavam(val("dtBuscaRenavam"));
     var st = document.getElementById("dtStatus");
 
     if (!placa && !renavam) {
@@ -604,15 +604,26 @@
 
     var lista = base();
     var idx = -1;
-    for (var i = 0; i < lista.length; i++) {
-      var r = lista[i];
-      if (
-        (placa && norm(r.dtPlaca) === placa) ||
-        (renavam && norm(r.dtRenavam) === renavam)
-      ) {
+    var encontrouInativo = consultaInativa(placa, renavam);
+    if (!encontrouInativo) {
+      for (var i = 0; i < lista.length; i++) {
+        var r = lista[i];
+        if (!r || !((placa && norm(r.dtPlaca) === placa) ||
+          (renavam && normRenavam(r.dtRenavam) === renavam))) continue;
+        if (consultaInativa(r.dtPlaca, r.dtRenavam)) {
+          encontrouInativo = true;
+          continue;
+        }
         idx = i;
         break;
       }
+    }
+
+    if (idx < 0 && encontrouInativo) {
+      limparForm();
+      st.className = "fm-status fm-warn";
+      st.textContent = "Nenhum veículo ativo encontrado para a placa ou o RENAVAM informado.";
+      return;
     }
 
     if (idx >= 0) {
@@ -760,6 +771,33 @@
   };
 
   /* ---------------- filtros ---------------- */
+  function cadastroFrota() {
+    return typeof db !== "undefined" && Array.isArray(db.veiculos) ? db.veiculos : [];
+  }
+
+  function cadastroInativo(v) {
+    return String(v && v.vstatus || "").trim().toUpperCase() === "VENDIDO";
+  }
+
+  function consultaInativa(placa, renavam) {
+    placa = norm(placa);
+    renavam = normRenavam(renavam);
+    var veiculos = cadastroFrota();
+    var atuais = placa ? veiculos.filter(function (v) {
+      return v && norm(v.vplaca) === placa;
+    }) : [];
+    if (atuais.length) return atuais.some(cadastroInativo);
+    var vinculados = veiculos.filter(function (v) {
+      return v && ((renavam && normRenavam(v.vrenavam) === renavam) ||
+        (placa && Array.isArray(v.historicoPlacas) && v.historicoPlacas.some(function (h) {
+          return [h && h.placa, h && h.placaAnterior, typeof h === "string" ? h : ""].some(function (p) {
+            return norm(p) === placa;
+          });
+        })));
+    });
+    return vinculados.length > 0 && vinculados.every(cadastroInativo);
+  }
+
   function filtrados() {
     var f = {
       placa: norm(val("fdPlaca")),
@@ -778,6 +816,7 @@
       })
       .filter(function (o) {
         var x = o.x;
+        if (consultaInativa(x.dtPlaca, x.dtRenavam)) return false;
         if (f.placa && norm(x.dtPlaca).indexOf(f.placa) < 0) return false;
         if (f.renavam && norm(x.dtRenavam).indexOf(f.renavam) < 0) return false;
         if (f.chassi && norm(x.dtChassi).indexOf(f.chassi) < 0) return false;
@@ -861,6 +900,16 @@
     var tbody = document.getElementById("listaDetran");
     if (!tbody) return;
 
+    montarListaPlacas();
+    if (consultaInativa(val("dtPlaca"), val("dtRenavam"))) {
+      limparForm();
+      var st = document.getElementById("dtStatus");
+      if (st) {
+        st.className = "fm-status";
+        st.textContent = "";
+      }
+    }
+
     var lista = filtrados();
     var total = lista.length;
     var totalPag = Math.max(1, Math.ceil(total / PAG.porPagina));
@@ -930,6 +979,8 @@
       '<button ' + (PAG.pagina === totalPag ? "disabled" : "") + ' onclick="pagDetran(' + totalPag + ')">Última »</button>' +
       "</div>";
   }
+
+  window.fmRenderConsultaDetran = renderDetran;
 
   window.pagDetran = function (p) {
     PAG.pagina = p;
@@ -1060,6 +1111,20 @@
   }
 
   /* ---------------- eventos ---------------- */
+  function montarListaPlacas() {
+    var dl = document.getElementById("dtListaPlacas");
+    if (!dl) return;
+    dl.innerHTML = cadastroFrota().filter(function (v) {
+      return v && v.vplaca && !cadastroInativo(v);
+    }).map(function (v) {
+      var o = document.createElement("option");
+      o.value = normPlaca(v.vplaca);
+      o.label = (v.vmodelo || "") + (v.vstatus ? " · " + v.vstatus : "");
+      o.textContent = o.label;
+      return o.outerHTML;
+    }).join("");
+  }
+
   function ligarEventos() {
     var on = function (id, fn) {
       var e = document.getElementById(id);
@@ -1068,23 +1133,15 @@
 
     on("dtBtnBuscar", buscar);
     // Lista de placas cadastradas (com modelo) na busca; escolher uma já busca.
-    var bp = document.getElementById("dtBuscaPlaca"), dl = document.getElementById("dtListaPlacas");
-    if (bp && dl) {
-      var montarLista = function () {
-        var vs = typeof db !== "undefined" && Array.isArray(db.veiculos) ? db.veiculos : [];
-        dl.innerHTML = vs.filter(function (v) { return v && v.vplaca; }).map(function (v) {
-          var o = document.createElement("option");
-          o.value = normPlaca(v.vplaca);
-          o.label = (v.vmodelo || "") + (v.vstatus ? " · " + v.vstatus : "");
-          o.textContent = o.label;
-          return o.outerHTML;
-        }).join("");
-      };
-      bp.addEventListener("focus", montarLista);
+    var bp = document.getElementById("dtBuscaPlaca");
+    if (bp) {
+      bp.addEventListener("focus", montarListaPlacas);
       bp.addEventListener("input", function () {
         var p = norm(bp.value);
-        var vs = typeof db !== "undefined" && Array.isArray(db.veiculos) ? db.veiculos : [];
-        if (p.length === 7 && vs.some(function (v) { return norm(v.vplaca) === p; })) { bp.value = normPlaca(bp.value); buscar(); }
+        if (p.length === 7 && cadastroFrota().some(function (v) { return v && norm(v.vplaca) === p; })) {
+          bp.value = normPlaca(bp.value);
+          buscar();
+        }
       });
     }
     on("dtBtnLimpar", function () {
