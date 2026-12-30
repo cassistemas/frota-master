@@ -105,6 +105,48 @@ test('os quatro botões têm ícones consistentes e preservam a ação de clique
   }
 });
 
+test('Imprimir ajusta o histórico completo de opacidade à largura do papel', () => {
+  const head = ['Placa', 'Data do teste', 'Validade', 'Resultado', 'Situação', 'Laudo', 'Empresa', 'Valor medido', 'Observações', 'Ações'];
+  const textoLongo = 'X'.repeat(1000);
+  const linhas = Array.from({ length: 45 }, (_, i) => [
+    'ABC1D23', '01/06/2026', '01/07/2026', 'Aprovado', 'Vigente', 'L-1', 'Empresa & Filhos', '0,5',
+    i === 0 ? textoLongo : 'Observação ' + i + ' <limite>'
+  ]);
+  const corpo = { id: 'fmOp-lista', rows: [] };
+  const tabela = {
+    querySelector(seletor) {
+      if (seletor === 'tbody') return corpo;
+      if (seletor === 'thead') return { querySelectorAll: () => head.map(textContent => ({ textContent })) };
+      return null;
+    }
+  };
+  let html, impressas = 0;
+  const ctx = {
+    FMOpacidade: { linhasParaImpressao: () => linhas },
+    open: () => ({ document: { write: texto => { html = texto; }, close() {} }, focus() {}, print() { impressas++; } }),
+    setTimeout: fn => fn()
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(ler('relatorios-universal.js').replace(
+    '  /* ---------- Baixar tudo ---------- */',
+    '  window.imprimirTeste = imprimir; return;'
+  ), ctx);
+  ctx.imprimirTeste(tabela, 'Veículos');
+  assert.equal(impressas, 1);
+  assert.match(html, /@page\{size:A4 landscape;margin:10mm\}/);
+  assert.match(html, /table-layout:fixed;width:100%/);
+  assert.match(html, /overflow-wrap:anywhere/);
+  assert.match(html, /thead\{display:table-header-group\}/);
+  assert.match(html, /thead,tr\{page-break-inside:avoid;break-inside:avoid\}/);
+  assert.match(html, /45 registro\(s\)/);
+  assert.equal((html.match(/<th scope='col'>/g) || []).length, 9);
+  assert.equal((html.match(/<td>/g) || []).length, 45 * 9);
+  assert.ok(html.includes(textoLongo));
+  assert.match(html, /Empresa &amp; Filhos/);
+  assert.match(html, /Observação 44 &lt;limite&gt;/);
+});
+
 test('Editar rola até o formulário com foco silencioso e sem alterar o valor', () => {
   let capturar, rolagens = 0, focos = 0;
   const input = {

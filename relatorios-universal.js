@@ -201,28 +201,52 @@
   }
 
   /* ---------- Imprimir ---------- */
+  function textoImpressao(valor) {
+    var entidades = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+    return String(valor == null ? "" : valor).replace(/[&<>"']/g, function (c) { return entidades[c]; });
+  }
+
   function imprimir(tabela, nome) {
-    var dados = extrairCompleto(tabela);
+    var corpo = tabela.querySelector("tbody");
+    var opacidade = corpo && corpo.id === "fmOp-lista" && window.FMOpacidade &&
+      typeof window.FMOpacidade.linhasParaImpressao === "function";
+    var dados = opacidade ? extrair(tabela) : extrairCompleto(tabela);
+    if (opacidade && dados) {
+      dados.linhas = window.FMOpacidade.linhasParaImpressao();
+      nome = "Histórico de testes de opacidade";
+    }
     if (vazio(dados)) return;
+    var colunas = dados.linhas.reduce(function (total, linha) {
+      return Math.max(total, linha.length);
+    }, dados.head.length);
+    var paisagem = colunas > 6;
+    var larguras = opacidade && colunas === 9 ? [9, 9, 9, 10, 9, 8, 12, 10, 24] : [];
+    var colgroup = larguras.length ? "<colgroup>" + larguras.map(function (largura) {
+      return "<col style='width:" + largura + "%'>";
+    }).join("") + "</colgroup>" : "";
+    var titulo = textoImpressao(nome);
     var html =
-      "<html><head><meta charset='utf-8'><title>" +
-      nome +
+      "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'><title>" +
+      titulo +
       "</title><style>" +
-      "body{font-family:Inter,Arial,sans-serif;padding:18px;color:#0f172a}" +
-      "h1{font-size:16px;margin:0 0 4px}small{color:#64748b}" +
-      "table{border-collapse:collapse;width:100%;margin-top:12px;font-size:11px}" +
-      "th,td{border:1px solid #94a3b8;padding:5px 7px;text-align:left}" +
-      "thead th{background:#0f172a;color:#fff}tbody tr:nth-child(even){background:#f1f5f9}" +
+      "@page{size:A4 " + (paisagem ? "landscape" : "portrait") + ";margin:10mm}" +
+      "body{font-family:Inter,Arial,sans-serif;margin:0;padding:18px;color:#0f172a}" +
+      "h1{font-size:16px;margin:0 0 4px}small{color:#475569}" +
+      "table{border-collapse:collapse;table-layout:fixed;width:100%;margin-top:12px;font-size:11px}" +
+      "th,td{border:1px solid #94a3b8;padding:4px;text-align:left;vertical-align:top;overflow-wrap:anywhere;white-space:pre-line}" +
+      "thead th{background:#e2e8f0;color:#0f172a}tbody tr:nth-child(even){background:#f1f5f9}" +
+      "@media print{body{padding:0}thead{display:table-header-group}" +
+      "thead,tr{page-break-inside:avoid;break-inside:avoid}h1{break-after:avoid}}" +
       "</style></head><body><h1>Frota Master - " +
-      nome +
+      titulo +
       "</h1><small>Emitido em " +
       new Date().toLocaleString("pt-BR") +
       " &middot; " +
       dados.linhas.length +
-      " registro(s)</small><table><thead><tr>" +
+      " registro(s)</small><table>" + colgroup + "<thead><tr>" +
       dados.head
         .map(function (h) {
-          return "<th>" + h + "</th>";
+          return "<th scope='col'>" + textoImpressao(h) + "</th>";
         })
         .join("") +
       "</tr></thead><tbody>" +
@@ -232,7 +256,7 @@
             "<tr>" +
             l
               .map(function (c) {
-                return "<td>" + c + "</td>";
+                return "<td>" + textoImpressao(c) + "</td>";
               })
               .join("") +
             "</tr>"

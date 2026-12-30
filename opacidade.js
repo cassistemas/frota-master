@@ -112,7 +112,7 @@
               <div class="col-md-4"><label for="fmOp-empresa" class="form-label">Empresa responsável</label><input id="fmOp-empresa" class="form-control" maxlength="150"></div>
               <div class="col-md-4"><label for="fmOp-medicao" class="form-label">Valor medido (com unidade)</label><input id="fmOp-medicao" class="form-control" maxlength="80"></div>
               <div class="col-12"><label for="fmOp-observacoes" class="form-label">Observações</label><textarea id="fmOp-observacoes" class="form-control" rows="2" maxlength="1000"></textarea></div>
-              <div class="col-12 d-flex gap-2 justify-content-end"><button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary" hidden>Cancelar edição</button><button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar teste</button></div>
+              <div class="col-12 d-flex gap-2 justify-content-end"><button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar</button><button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar</button></div>
             </fieldset>
             <p id="fmOp-retorno" class="small mt-2 mb-0" role="status"></p>
           </form>
@@ -244,8 +244,6 @@
         edicao = null;
         campo('form').reset();
         ['dataTeste', 'validade'].forEach(fecharCalendario);
-        campo('salvar').textContent = 'Salvar teste';
-        campo('cancelar').hidden = true;
         atualizarValidade();
     }
     function editar(teste) {
@@ -258,8 +256,6 @@
             campo(c).value = (c === 'dataTeste' || c === 'validade') && teste[c] ? dataBR(teste[c]) : teste[c] || '';
         });
         atualizarValidade();
-        campo('salvar').textContent = 'Salvar alterações';
-        campo('cancelar').hidden = false;
         mensagem('Editando o teste de ' + placaAtual(teste) + '.');
         campo('placa').focus();
     }
@@ -274,6 +270,18 @@
         const referencia = hoje();
         alertas(testes(), veiculos(), referencia).forEach(t => lista.push(textoAlerta(t, referencia)));
     }
+    function historicoFiltrado(referencia) {
+        const filtros = Object.fromEntries(['placa', 'situacao', 'inicio', 'fim'].map((c, i) => [c, campo(['fPlaca', 'fSituacao', 'fInicio', 'fFim'][i]).value]));
+        const porId = new Map(veiculos().filter(identificador).map(v => [identificador(v), v.vplaca]));
+        return filtrar(testes().map(t => ({...t, placa: porId.get(t.veiculoId) || t.placa})), filtros, referencia);
+    }
+    function linhasParaImpressao() {
+        if (!aberta() || !campo('form') || !pronto()) return [];
+        const referencia = hoje();
+        return historicoFiltrado(referencia).map(t => [t.placa, dataBR(t.dataTeste), dataBR(t.validade),
+            t.resultado === 'aprovado' ? 'Aprovado' : 'Reprovado', STATUS[situacao(t, referencia)][0],
+            ...['laudo', 'empresa', 'medicao', 'observacoes'].map(c => t[c] || '—')]);
+    }
     function render() {
         if (!aberta() || !el('fmOp-form')) return;
         preencherPlacas();
@@ -285,10 +293,7 @@
         marcarAlertas(avisos);
         campo('alertas').innerHTML = avisos.join('') || (falhaLeitura ? 'Não foi possível carregar os alertas.' :
             pronto() ? 'Nenhum alerta de opacidade.' : 'Carregando os testes e os veículos…');
-        const filtros = Object.fromEntries(['placa', 'situacao', 'inicio', 'fim'].map((c, i) => [c, campo(['fPlaca', 'fSituacao', 'fInicio', 'fFim'][i]).value]));
-        const frota = veiculos();
-        const porId = new Map(frota.filter(identificador).map(v => [identificador(v), v.vplaca]));
-        const lista = filtrar(testes().map(t => ({...t, placa: porId.get(t.veiculoId) || t.placa})), filtros, referencia);
+        const lista = historicoFiltrado(referencia);
         const paginas = Math.max(1, Math.ceil(lista.length / LIMITE));
         pagina = Math.max(1, Math.min(pagina, paginas));
         const desabilitado = habilitado ? '' : ' disabled';
@@ -397,5 +402,5 @@
         const painel = el('fmPainelOpacidade');
         if (painel) painel.replaceChildren();
     }
-    root.FMOpacidade = { situacao, alertas, validar, filtrar, podeAcessar, aberta, abrir, fechar, render, marcarAlertas, erroLeitura, limparSessao };
+    root.FMOpacidade = { situacao, alertas, validar, filtrar, podeAcessar, aberta, abrir, fechar, render, linhasParaImpressao, marcarAlertas, erroLeitura, limparSessao };
 })(typeof window === 'undefined' ? globalThis : window);

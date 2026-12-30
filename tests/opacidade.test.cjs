@@ -67,7 +67,10 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
     }
     const campo = nome => elemento('fmOp-' + nome);
     Object.defineProperty(elemento('fmPainelOpacidade'), 'innerHTML', {
-        set(html) { for (const [, id] of html.matchAll(/id="([^"]+)"/g)) elemento(id); }
+        set(html) {
+            assert.match(html, /<button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar<\/button>\s*<button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar<\/button>/);
+            for (const [, id] of html.matchAll(/id="([^"]+)"/g)) elemento(id);
+        }
     });
     const dados = { veiculos: frota, opacidade: [] };
     const app = vm.createContext({
@@ -147,6 +150,39 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
     await aguardar();
     assert.equal(dados.opacidade[1].dataTeste, '2025-03-01');
     assert.equal(dados.opacidade[1].validade, '2025-03-31');
+
+    preencher('placa', 'ABC1D23');
+    preencher('dataTeste', '01042025');
+    preencher('prazo', '30');
+    campo('botao-dataTeste').eventos.click();
+    campo('cancelar').eventos.click();
+    assert.equal(campo('placa').value, '');
+    assert.equal(campo('dataTeste').value, '');
+    assert.equal(campo('prazo').value, '');
+    assert.equal(campo('validade').readOnly, false);
+    assert.equal(campo('cal-dataTeste').hidden, true);
+    assert.equal(campo('retorno').textContent, '');
+    assert.equal(dados.opacidade.length, 2);
+
+    const original = dados.opacidade[0];
+    campo('lista').eventos.click({ target: { closest: () => ({ dataset: { id: original._rid, acao: 'editar' } }) } });
+    assert.match(campo('retorno').textContent, /Editando o teste/);
+    preencher('dataTeste', '01042025');
+    campo('cancelar').eventos.click();
+    assert.equal(campo('dataTeste').value, '');
+    assert.equal(campo('retorno').textContent, '');
+    assert.equal(dados.opacidade[0], original);
+
+    dados.opacidade = [
+        ...Array.from({ length: 20 }, (_, i) => ({ ...original, _rid: `impressao-${i}`, observacoes: `Observação ${i}` })),
+        { ...original, placa: 'DEF4G56', veiculoId: 'b' }
+    ];
+    preencher('fPlaca', 'ABC1');
+    assert.equal((campo('lista').innerHTML.match(/<tr>/g) || []).length, 15);
+    const impressao = app.FMOpacidade.linhasParaImpressao();
+    assert.equal(impressao.length, 20);
+    assert.ok(impressao.every(linha => linha.length === 9 && linha[0] === 'ABC1D23'));
+    assert.match(campo('total').textContent, /Página 1 de 2/);
 });
 
 test('aba está ligada ao cadastro e aos alertas do painel e herda acesso de Veículos', () => {
