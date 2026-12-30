@@ -76,7 +76,7 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
     });
     const dados = { veiculos: frota, opacidade: [] };
     const app = vm.createContext({
-        document: { getElementById: id => elementos.get(id) },
+        document: { readyState: 'loading', addEventListener() {}, getElementById: id => elementos.get(id) },
         usuarioLogado: { tipo: 'admin' }, db: dados, fmModuloCarregado: () => true,
         fmAbaCadastros() {}, fmNovoRegistroId: () => 'teste',
         dbCloud: {
@@ -84,6 +84,8 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
             runTransaction: fn => fn({ get: async () => ({ exists: true, data: () => ({ dados: dados.opacidade }) }), set() {} })
         }
     });
+    app.window = app;
+    vm.runInContext(ler('paginacao-universal.js'), app);
     vm.runInContext(ler('opacidade.js'), app);
     elemento('fmCadastroVeiculos');
     app.FMOpacidade.abrir();
@@ -184,7 +186,47 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
     const impressao = app.FMOpacidade.linhasParaImpressao();
     assert.equal(impressao.length, 20);
     assert.ok(impressao.every(linha => linha.length === 9 && linha[0] === 'ABC1D23'));
-    assert.match(campo('total').textContent, /Página 1 de 2/);
+    const barra = campo('paginacao');
+    const linhasNaTela = () => (campo('lista').innerHTML.match(/data-acao="editar"/g) || []).length;
+    const clicarPagina = rotulo => {
+        const botoes = [...barra.innerHTML.matchAll(/<button type="button" (disabled )?data-pro-pagina="(\d+)">([^<]+)<\/button>/g)];
+        const [, disabled, destino] = botoes.find(botao => botao[3].includes(rotulo));
+        barra.onclick({ target: { closest: () => ({ disabled: !!disabled, dataset: { proPagina: destino } }) } });
+    };
+    assert.match(barra.innerHTML, /1&ndash;15 de 20 registros/);
+    assert.match(barra.innerHTML, /Página 1 de 2/);
+    clicarPagina('Anterior');
+    assert.equal(linhasNaTela(), 15);
+    clicarPagina('Próxima');
+    assert.equal(linhasNaTela(), 5);
+    assert.match(barra.innerHTML, /16&ndash;20 de 20 registros/);
+    assert.match(barra.innerHTML, /Página 2 de 2/);
+    assert.equal(app.FMOpacidade.linhasParaImpressao().length, 20);
+    clicarPagina('Anterior');
+    assert.match(barra.innerHTML, /Página 1 de 2/);
+    clicarPagina('Última');
+    assert.match(barra.innerHTML, /Página 2 de 2/);
+    clicarPagina('Primeira');
+    assert.match(barra.innerHTML, /Página 1 de 2/);
+    clicarPagina('Última');
+    preencher('fPlaca', 'ABC');
+    assert.match(barra.innerHTML, /Página 1 de 2/);
+    clicarPagina('Última');
+    campo('limpar').eventos.click();
+    assert.match(barra.innerHTML, /1&ndash;15 de 21 registros/);
+    assert.match(barra.innerHTML, /Página 1 de 2/);
+    preencher('fPlaca', 'ZZZ');
+    assert.equal(linhasNaTela(), 0);
+    assert.doesNotMatch(barra.innerHTML, /<button/);
+});
+
+test('formulário de Opacidade usa a largura do painel e mantém os controles de data juntos', () => {
+    const css = ler('pro-ui.css');
+    const [, grade] = css.match(/#fmOp-form \.fm-op-grade\s*\{([^}]+)\}/);
+    assert.match(grade, /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(100%,/);
+    assert.match(grade, /\bwidth:\s*100%/);
+    assert.doesNotMatch(grade, /max-width:/);
+    assert.match(css, /#fmOp-form \.input-group\s*\{\s*flex-wrap:\s*nowrap;/);
 });
 
 test('aba está ligada ao cadastro e aos alertas do painel e herda acesso de Veículos', () => {

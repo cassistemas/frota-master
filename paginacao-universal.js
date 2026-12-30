@@ -80,7 +80,17 @@
     interno = false;
 
     var barra = barraDe(tbodyId);
-    if (!barra) return;
+    if (barra) renderizarBarra(barra, total, p, function (destino) {
+      window.proPaginar(tbodyId, destino);
+    });
+  }
+
+  // Permite reutilizar a barra padrão em módulos que renderizam só a página atual.
+  function renderizarBarra(barra, total, p, navegar) {
+    barra.onclick = function (evento) {
+      var botao = evento.target.closest("button[data-pro-pagina]");
+      if (botao && !botao.disabled) navegar(Number(botao.dataset.proPagina));
+    };
 
     if (total === 0) {
       barra.innerHTML =
@@ -88,6 +98,7 @@
       return;
     }
 
+    var totalPaginas = Math.max(1, Math.ceil(total / POR_PAGINA));
     var ini = (p - 1) * POR_PAGINA + 1;
     var fim = Math.min(p * POR_PAGINA, total);
 
@@ -100,10 +111,10 @@
       total +
       " registros</div>" +
       '<div class="pro-pager-nav">' +
-      btn(tbodyId, 1, p === 1, "&laquo; Primeira") +
-      btn(tbodyId, p - 1, p === 1, "&lsaquo; Anterior") +
-      btn(tbodyId, p + 1, p === totalPaginas, "Próxima &rsaquo;") +
-      btn(tbodyId, totalPaginas, p === totalPaginas, "Última &raquo;") +
+      btn(1, p === 1, "&laquo; Primeira") +
+      btn(p - 1, p === 1, "&lsaquo; Anterior") +
+      btn(p + 1, p === totalPaginas, "Próxima &rsaquo;") +
+      btn(totalPaginas, p === totalPaginas, "Última &raquo;") +
       "</div>" +
       '<div class="pro-pager-info">Página ' +
       p +
@@ -112,15 +123,11 @@
       "</div>";
   }
 
-  function btn(tbodyId, destino, desabilitado, rotulo) {
+  function btn(destino, desabilitado, rotulo) {
     return (
       '<button type="button" ' +
       (desabilitado ? "disabled " : "") +
-      "onclick=\"proPaginar('" +
-      tbodyId +
-      "'," +
-      destino +
-      ')">' +
+      'data-pro-pagina="' + destino + '">' +
       rotulo +
       "</button>"
     );
@@ -137,6 +144,8 @@
     tacografo: 'listaTacografo', licencas: 'listaLicencas', revisoes: 'listaRevisoes'
   };
   window.FMPaginacaoUniversal = {
+    porPagina: POR_PAGINA,
+    renderizarBarra: renderizarBarra,
     mostrarCadastro: function (modulo, registro) {
       if (!Object.prototype.hasOwnProperty.call(LISTAS_CADASTRO, modulo)) return;
       var salvo = (db[modulo] || []).find(function (item) {

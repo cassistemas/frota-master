@@ -3,7 +3,6 @@
 
     const MODULO = 'opacidade';
     const DIA = 86400000;
-    const LIMITE = 15;
     const STATUS = {
         vigente: ['Vigente', 'success'],
         vencer: ['A vencer', 'warning'],
@@ -130,7 +129,7 @@
               <div class="col-sm-auto"><button id="fmOp-limpar" type="button" class="btn btn-outline-secondary">Limpar filtros</button></div>
             </div>
             <div class="table-responsive"><table class="table table-striped align-middle"><thead><tr><th>Placa</th><th>Data do teste</th><th>Validade</th><th>Resultado</th><th>Situação</th><th>Laudo</th><th>Empresa</th><th>Valor medido</th><th>Observações</th><th>Ações</th></tr></thead><tbody id="fmOp-lista"></tbody></table></div>
-            <div class="d-flex flex-wrap justify-content-center align-items-center gap-2" aria-label="Paginação de opacidade"><button id="fmOp-voltar" type="button" class="btn btn-sm btn-outline-primary">Anterior</button><span id="fmOp-total" class="small" aria-live="polite"></span><button id="fmOp-avancar" type="button" class="btn btn-sm btn-outline-primary">Próxima</button></div>
+            <nav id="fmOp-paginacao" class="pro-pager" aria-label="Paginação do histórico de opacidade"></nav>
           </div>`;
         campo('form').addEventListener('submit', salvar);
         campo('cancelar').addEventListener('click', () => { limpar(); mensagem(''); });
@@ -174,8 +173,6 @@
         [...filtros, 'placa', 'resultado'].forEach(chave => campo(chave).setAttribute('data-enter-ignore', ''));
         filtros.forEach(chave => campo(chave).addEventListener('input', () => { pagina = 1; render(); }));
         campo('limpar').addEventListener('click', () => { filtros.forEach(chave => { campo(chave).value = ''; }); pagina = 1; render(); });
-        campo('voltar').addEventListener('click', () => { pagina--; render(); });
-        campo('avancar').addEventListener('click', () => { pagina++; render(); });
         campo('lista').addEventListener('click', evento => {
             const botao = evento.target.closest('button[data-id]');
             if (!botao || !pronto() || salvando) return;
@@ -294,16 +291,18 @@
         campo('alertas').innerHTML = avisos.join('') || (falhaLeitura ? 'Não foi possível carregar os alertas.' :
             pronto() ? 'Nenhum alerta de opacidade.' : 'Carregando os testes e os veículos…');
         const lista = historicoFiltrado(referencia);
-        const paginas = Math.max(1, Math.ceil(lista.length / LIMITE));
+        const { porPagina, renderizarBarra } = root.FMPaginacaoUniversal;
+        const paginas = Math.max(1, Math.ceil(lista.length / porPagina));
         pagina = Math.max(1, Math.min(pagina, paginas));
         const desabilitado = habilitado ? '' : ' disabled';
-        campo('lista').innerHTML = lista.slice((pagina - 1) * LIMITE, pagina * LIMITE).map(t => {
+        campo('lista').innerHTML = lista.slice((pagina - 1) * porPagina, pagina * porPagina).map(t => {
             const [nome, cor] = STATUS[situacao(t, referencia)];
             return `<tr><td>${esc(t.placa)}</td><td>${esc(dataBR(t.dataTeste))}</td><td>${esc(dataBR(t.validade))}</td><td>${t.resultado === 'aprovado' ? 'Aprovado' : 'Reprovado'}</td><td><span class="badge bg-${cor}${cor === 'warning' ? ' text-dark' : ''}">${nome}</span></td>${['laudo', 'empresa', 'medicao', 'observacoes'].map(c => `<td>${esc(t[c] || '—')}</td>`).join('')}<td><div class="d-flex gap-1"><button type="button" class="btn btn-sm btn-outline-primary" data-acao="editar" data-id="${esc(t._rid)}"${desabilitado}>Editar</button><button type="button" class="btn btn-sm btn-outline-danger" data-acao="excluir" data-id="${esc(t._rid)}"${desabilitado}>Excluir</button></div></td></tr>`;
         }).join('') || `<tr><td colspan="10">${falhaLeitura ? 'Não foi possível carregar os testes.' : pronto() ? 'Nenhum teste encontrado.' : 'Carregando…'}</td></tr>`;
-        campo('voltar').disabled = pagina <= 1;
-        campo('avancar').disabled = pagina >= paginas;
-        campo('total').textContent = `Página ${pagina} de ${paginas} · ${lista.length} teste(s)`;
+        renderizarBarra(campo('paginacao'), lista.length, pagina, destino => {
+            pagina = destino;
+            render();
+        });
     }
     function salvamentoDados(operacao, teste) {
         const ref = dbCloud.collection('frota').doc(MODULO);
