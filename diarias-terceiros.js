@@ -25,7 +25,7 @@
         const final = r.pagamentos.reduce((s, p) => s + (p.tipo === 'final' ? p.valor : 0), 0);
         const saldo = total - adiantado - final;
         const encerrado = !!r.fim && r.fim <= hoje;
-        const status = r.inicio > hoje ? 'Programado' : !encerrado ? 'Em andamento' : saldo > 0 ? 'A pagar' : saldo < 0 ? 'Pago a maior' : 'Quitado';
+        const status = r.inicio > hoje ? 'Programado' : !encerrado ? 'Em andamento' : saldo > 0 ? 'A pagar' : saldo < 0 ? 'Pago a maior' : 'Pago';
         return {dias, total, adiantado, final, saldo, encerrado, status};
     }
     function alterar(dados, op, hoje = hojeLocal()) {
@@ -106,11 +106,11 @@
     const placaChave = s => normal(s).replace(/[^a-z0-9]/g, '');
     const chaveMotorista = m => m._rid ? 'id:' + m._rid : 'cad:' + JSON.stringify([m.motNome, m.motCpf || '']);
     const motoristas = () => (db.motoristas || []).filter(m => String(m.motNome || '').trim());
-    const estados = ['Programado','Em andamento','A pagar','Quitado','Pago a maior'];
-    function aviso(texto, erro = false, noPagamento = false) {
-        for (const id of ['aviso', 'avisoPagamento']) {
+    const estados = ['Programado','Em andamento','A pagar','Pago','Pago a maior'];
+    function aviso(texto, erro = false, destino = 'aviso') {
+        for (const id of ['aviso', 'avisoPagamento', 'avisoLista']) {
             const alvo = campo(id);
-            alvo.textContent = (id === 'avisoPagamento') === noPagamento ? texto : '';
+            alvo.textContent = id === destino ? texto : '';
             alvo.classList.toggle('text-danger', erro && !!alvo.textContent);
         }
     }
@@ -145,11 +145,10 @@
             render();
         });
     }
-    async function gravar(op, mensagem, depois) {
+    async function gravar(op, mensagem, depois, destino = op.tipo === 'pagamento' || op.tipo === 'removerPagamento' ? 'avisoPagamento' : 'aviso') {
         if (!podeGravar()) return;
         const atual = sessao, antes = dados;
-        const noPagamento = op.tipo === 'pagamento' || op.tipo === 'removerPagamento';
-        const notificar = (texto, erro = false) => aviso(texto, erro, noPagamento);
+        const notificar = (texto, erro = false) => aviso(texto, erro, destino);
         ocupado = true;
         notificar('Salvando no banco…');
         render();
@@ -239,7 +238,8 @@
                     ${select('status', 'Situação', '<option value="">Todas</option>' + estados.map(s => `<option>${s}</option>`).join(''))}
                     <div class="col-md-5 d-flex gap-2 align-items-end flex-wrap">${botao('Exportar Excel','excel','outline-success')}${botao('Exportar PDF','pdf','outline-dark')}</div>
                 </div>
-                <p id="dt_totais" class="fw-semibold"></p>
+                <p id="dt_totais" class="fw-semibold" aria-live="polite"></p>
+                <div id="dt_avisoLista" role="status"></div>
                 <div class="table-responsive" role="region" aria-label="Diárias de motoristas terceiros" tabindex="0">
                     <table class="table table-hover align-middle"><thead><tr>${['Motorista','Veículo','Início','Fim','Dias','Valor/dia','Total','Adiantamentos','Pagamento final','Saldo','Situação','Ações'].map(s => `<th scope="col">${s}</th>`).join('')}</tr></thead><tbody id="dt_lista"></tbody></table>
                 </div>
@@ -317,7 +317,8 @@
         campo('lista').innerHTML = visiveis.length ? visiveis.map(item => {
             const attrs = `data-dt-id="${esc(item.r.id)}"`;
             const olho = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
-            return `<tr>${linha(item).map(c => `<td>${esc(c)}</td>`).join('')}<td><div class="d-flex flex-wrap gap-1">${botao(olho,'verHistorico','outline-secondary btn-sm',attrs + ' aria-label="Ver histórico de pagamentos" title="Ver histórico de pagamentos" aria-haspopup="dialog"')}${botao('Pagamentos','pagamentos','outline-primary btn-sm',attrs)}${botao('Editar','editar','outline-secondary btn-sm',attrs)}${botao('Excluir','excluir','outline-danger btn-sm',attrs + ' data-dt-gravar')}</div></td></tr>`;
+            const marcarPago = item.s.status === 'A pagar' ? botao('Marcar como pago','marcarPago','outline-success btn-sm',attrs + ' data-dt-gravar') : '';
+            return `<tr>${linha(item).slice(0, -1).map(c => `<td>${esc(c)}</td>`).join('')}<td>${esc(item.s.status)}${marcarPago ? `<div class="mt-1">${marcarPago}</div>` : ''}</td><td><div class="d-flex flex-wrap gap-1">${botao(olho,'verHistorico','outline-secondary btn-sm',attrs + ' aria-label="Ver histórico de pagamentos" title="Ver histórico de pagamentos" aria-haspopup="dialog"')}${botao('Pagamentos','pagamentos','outline-primary btn-sm',attrs)}${botao('Editar','editar','outline-secondary btn-sm',attrs)}${botao('Excluir','excluir','outline-danger btn-sm',attrs + ' data-dt-gravar')}</div></td></tr>`;
         }).join('') : `<tr><td colspan="12" class="text-muted">${pronto ? 'Nenhum lançamento encontrado.' : 'Lançamentos indisponíveis.'}</td></tr>`;
         renderHistorico();
         renderPagamento();
@@ -448,6 +449,13 @@
                 campo('dataPg').value = hojeLocal();
                 render();
                 campo('tituloPagamento').focus();
+            }
+            if (a === 'marcarPago' && podeGravar()) {
+                const hoje = hojeLocal();
+                const s = calcular(r, hoje);
+                if (s.status === 'A pagar' && root.confirm(`Registrar ${brl(s.saldo)} como pagamento final das diárias de ${r.nome} (${r.placa}) em ${dataBR(hoje)}?`)) {
+                    gravar({tipo:'pagamento', id:r.id, rev:r.rev, pagamento:{id:idNovo(), tipo:'final', data:hoje, valor:s.saldo}}, 'Pagamento final registrado.', undefined, 'avisoLista');
+                }
             }
             if (a === 'excluir' && podeGravar() && root.confirm(`Excluir as diárias de ${r.nome} e todo o histórico de pagamentos deste lançamento?`)) {
                 gravar({tipo:'excluir',id:r.id,rev:r.rev}, 'Lançamento excluído.', () => { if (edicao?.id === r.id) limparForm(); if (pagamento === r.id) pagamento = null; });

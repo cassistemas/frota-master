@@ -40,7 +40,8 @@ test('soma adiantamentos e quita somente o saldo integral do período encerrado'
     assert.throws(() => pagar(dados, 'final', 55000, '2026-03-04'), /período encerrado/);
     assert.throws(() => pagar(dados, 'final', 54999), /saldo atualizado/);
     dados = pagar(dados, 'final', 55000, hoje, 'pg3');
-    assert.equal(calcular(dados.registros[0], hoje).status, 'Quitado');
+    assert.equal(calcular(dados.registros[0], hoje).status, 'Pago');
+    assert.throws(() => pagar(dados, 'final', 55000, hoje, 'pg4'), /saldo atualizado/);
     assert.throws(() => alterar(dados, {...novo(), edicao:true, rev:dados.registros[0].rev}, hoje), /Remova o pagamento final/);
     dados = alterar(dados, {tipo:'removerPagamento', id:editar.id, rev:dados.registros[0].rev, pagamentoId:'pg3'}, hoje);
     assert.equal(calcular(dados.registros[0], hoje).saldo, 55000);
@@ -106,4 +107,74 @@ test('histórico lista só data, tipo e valor, em ordem cronológica e sem alter
     ]);
     assert.equal(pagamentos[0].id, 'pg-2');
     assert.deepEqual(linhasHistorico([]), []);
+});
+
+test('Marcar como pago na coluna Situação confirma o saldo, atualiza o resumo e permite filtrar por Pago', async () => {
+    const {readFileSync} = require('node:fs');
+    const {runInNewContext} = require('node:vm');
+    const registro = (id, valor, fim, pagamentos = []) => ({...novo().registro, id, rev:1, inicio:hoje, fim, valor, pagamentos});
+    const adiantamento = {id:'pg-adiantado', tipo:'adiantamento', data:hoje, valor:300000};
+    let dados = {...base(), registros:[
+        registro('a-quitar', 700000, hoje, [adiantamento]),
+        registro('restante', 30000, hoje),
+        {...registro('em-aberto', 15000, ''), nome:'Outra pessoa'},
+    ]};
+    const nos = new Map();
+    function elemento(id) {
+        if (!nos.has(id)) nos.set(id, {value:'', innerHTML:'', dataset:{}, classList:{toggle() {}}, reset() {}});
+        return nos.get(id);
+    }
+    const painel = {...elemento('diTerceirosConteudo'), querySelectorAll:() => []};
+    const document = {getElementById(id) {
+        if (id === 'diTerceirosConteudo') return painel;
+        return painel.innerHTML ? elemento(id) : null;
+    }};
+    const snap = () => ({exists:true, data:() => ({dados}), metadata:{}});
+    const ref = {onSnapshot(opcoes, ouvir) { ouvir(snap()); return () => {}; }};
+    let transacao, aceitar = false, confirmacao;
+    const dbCloud = {
+        collection:() => ({doc:() => ref}),
+        runTransaction(fn) {
+            transacao = fn({get:async () => snap(), set(destino, valor) { dados = valor.dados; }});
+            return transacao;
+        }
+    };
+    const window = {document, setInterval() {}, confirm(mensagem) { confirmacao = mensagem; return aceitar; }};
+    const auth = {currentUser:{uid:'teste'}, onAuthStateChanged() {}};
+    class DataTeste extends Date {
+        constructor(...args) { super(...(args.length ? args : [2026, 2, 5])); }
+    }
+    runInNewContext(readFileSync(require.resolve('../diarias-terceiros.js'), 'utf8'), {
+        window, document, dbCloud, auth, usuarioLogado:{tipo:'admin'}, db:{}, fmNovoRegistroId:() => 'pg-final', Date:DataTeste
+    });
+    window.FMDiariasTerceiros.abrir();
+    const lista = elemento('dt_lista');
+    const resumo = () => elemento('dt_totais').textContent.replace(/\s/g, ' ');
+    const marcar = id => painel.onclick({target:{closest:() => ({dataset:{dtAcao:'marcarPago', dtId:id}})}});
+    assert.match(painel.innerHTML, /<option>Pago<\/option>/);
+    assert.match(lista.innerHTML, /<td>A pagar<div[^>]*><button[^>]*data-dt-acao="marcarPago"[^>]*data-dt-id="a-quitar"[^>]*>Marcar como pago/);
+    assert.doesNotMatch(lista.innerHTML, /data-dt-acao="marcarPago"[^>]*data-dt-id="em-aberto"/);
+    elemento('dt_busca').value = 'Motorista';
+    painel.oninput({target:{id:'dt_busca'}});
+    assert.match(resumo(), /Total R\$ 7\.300,00 · Adiantamentos R\$ 3\.000,00 · Pagamentos finais R\$ 0,00 · A pagar R\$ 4\.300,00/);
+    marcar('a-quitar');
+    assert.match(confirmacao.replace(/\s/g, ' '), /R\$ 4\.000,00.*05\/03\/2026/);
+    assert.equal(transacao, undefined);
+
+    aceitar = true;
+    marcar('a-quitar');
+    assert.ok(transacao);
+    await transacao;
+    assert.deepEqual(dados.registros[0].pagamentos.map(p => ({...p})), [
+        adiantamento, {id:'pg-final', tipo:'final', data:hoje, valor:400000}
+    ]);
+    assert.match(resumo(), /Total R\$ 7\.300,00 · Adiantamentos R\$ 3\.000,00 · Pagamentos finais R\$ 4\.000,00 · A pagar R\$ 300,00/);
+    assert.match(lista.innerHTML, /<td>Pago<\/td>/);
+    assert.doesNotMatch(lista.innerHTML, /data-dt-acao="marcarPago"[^>]*data-dt-id="a-quitar"/);
+    assert.equal(elemento('dt_avisoLista').textContent, 'Pagamento final registrado.');
+    elemento('dt_status').value = 'Pago';
+    painel.onchange({target:{id:'dt_status'}});
+    assert.match(resumo(), /^1 lançamento\(s\)/);
+    assert.match(lista.innerHTML, /data-dt-id="a-quitar"/);
+    assert.doesNotMatch(lista.innerHTML, /data-dt-id="restante"/);
 });
