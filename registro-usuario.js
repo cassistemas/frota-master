@@ -49,6 +49,8 @@
     var alvos = Array.isArray(modulos) && modulos.length ? modulos : Object.keys(base);
 
     alvos.forEach(function (mod) {
+      // A Opacidade controla a versão dos testes na própria transação.
+      if (mod === "opacidade") return;
       var lista = base[mod];
       if (!Array.isArray(lista)) return;
 

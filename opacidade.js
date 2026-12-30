@@ -72,10 +72,13 @@
         return '';
     }
 
-    function filtrar(registros, filtros, referencia = hoje()) {
+    const dataSalvamento = t => String(t._alteradoEm || t.criadoEm || '');
+    const compararSalvamento = (a, b) => dataSalvamento(a).localeCompare(dataSalvamento(b));
+
+    function filtrar(registros, filtros, referencia = hoje(), ordem = comparar) {
         return registros.filter(t => (!filtros.placa || placa(t.placa).includes(placa(filtros.placa))) &&
             (!filtros.situacao || situacao(t, referencia) === filtros.situacao) &&
-            (!filtros.inicio || t.dataTeste >= filtros.inicio) && (!filtros.fim || t.dataTeste <= filtros.fim)).sort(comparar);
+            (!filtros.inicio || t.dataTeste >= filtros.inicio) && (!filtros.fim || t.dataTeste <= filtros.fim)).sort(ordem);
     }
 
     const podeAcessar = () => typeof usuarioLogado !== 'undefined' && !!usuarioLogado &&
@@ -86,7 +89,10 @@
     const placaAtual = t => veiculoDoTeste(t, veiculos())?.vplaca || t.placa;
     const campos = ['placa', 'dataTeste', 'resultado', 'validade', 'laudo', 'empresa', 'medicao', 'observacoes'];
     const campo = chave => el('fmOp-' + chave);
-    let pagina = 1, edicao = null, salvando = false, falhaLeitura = false;
+    const camposFiltro = ['fPlaca', 'fSituacao', 'fInicio', 'fFim'];
+    const limparFiltros = () => camposFiltro.forEach(chave => { campo(chave).value = ''; });
+    // null acompanha a última página, inclusive se o histórico ainda estiver carregando.
+    let pagina = null, edicao = null, salvando = false, falhaLeitura = false;
 
     function entradaData(chave, rotulo, ajuda, obrigatoria = false) {
         return `<label for="fmOp-${chave}" class="form-label">${rotulo}</label>
@@ -173,10 +179,9 @@
                 if (evento.key === 'Enter' && !evento.isComposing) evento.preventDefault();
             });
         });
-        const filtros = ['fPlaca', 'fSituacao', 'fInicio', 'fFim'];
-        [...filtros, 'placa', 'resultado'].forEach(chave => campo(chave).setAttribute('data-enter-ignore', ''));
-        filtros.forEach(chave => campo(chave).addEventListener('input', () => { pagina = 1; render(); }));
-        campo('limpar').addEventListener('click', () => { filtros.forEach(chave => { campo(chave).value = ''; }); pagina = 1; render(); });
+        [...camposFiltro, 'placa', 'resultado'].forEach(chave => campo(chave).setAttribute('data-enter-ignore', ''));
+        camposFiltro.forEach(chave => campo(chave).addEventListener('input', () => { pagina = 1; render(); }));
+        campo('limpar').addEventListener('click', () => { limparFiltros(); pagina = null; render(); });
         campo('lista').addEventListener('click', evento => {
             const botao = evento.target.closest('button[data-id]');
             if (!botao || !pronto() || salvando) return;
@@ -199,8 +204,11 @@
         const painel = el('fmPainelOpacidade');
         montar();
         painel.hidden = false;
+        limparFiltros();
+        pagina = null;
         el('fmCadastroVeiculos').classList.add('hidden');
         fmAbaCadastros('veiculos', 'listaVeiculos');
+        render();
         el('fmAbasCadastro-veiculos')?.querySelector('[aria-pressed="true"]')?.focus();
     }
     function fechar() {
@@ -271,10 +279,10 @@
         const referencia = hoje();
         alertas(testes(), veiculos(), referencia).forEach(t => lista.push(textoAlerta(t, referencia)));
     }
-    function historicoFiltrado(referencia) {
-        const filtros = Object.fromEntries(['placa', 'situacao', 'inicio', 'fim'].map((c, i) => [c, campo(['fPlaca', 'fSituacao', 'fInicio', 'fFim'][i]).value]));
+    function historicoFiltrado(referencia, ordem = comparar) {
+        const filtros = Object.fromEntries(['placa', 'situacao', 'inicio', 'fim'].map((c, i) => [c, campo(camposFiltro[i]).value]));
         const porId = new Map(veiculos().filter(identificador).map(v => [identificador(v), v.vplaca]));
-        return filtrar(testes().map(t => ({...t, placa: porId.get(t.veiculoId) || t.placa})), filtros, referencia);
+        return filtrar(testes().map(t => ({...t, placa: porId.get(t.veiculoId) || t.placa})), filtros, referencia, ordem);
     }
     function linhasParaImpressao() {
         if (!aberta() || !campo('form') || !pronto()) return [];
@@ -294,17 +302,18 @@
         marcarAlertas(avisos);
         campo('alertas').innerHTML = avisos.join('') || (falhaLeitura ? 'Não foi possível carregar os alertas.' :
             pronto() ? 'Nenhum alerta de opacidade.' : 'Carregando os testes e os veículos…');
-        const lista = historicoFiltrado(referencia);
+        const lista = historicoFiltrado(referencia, compararSalvamento);
         const { porPagina, renderizarBarra } = root.FMPaginacaoUniversal;
         const paginas = Math.max(1, Math.ceil(lista.length / porPagina));
-        pagina = Math.max(1, Math.min(pagina, paginas));
+        if (pagina !== null) pagina = Math.max(1, Math.min(pagina, paginas));
+        const atual = pagina ?? paginas;
         const desabilitado = habilitado ? '' : ' disabled';
-        campo('lista').innerHTML = lista.slice((pagina - 1) * porPagina, pagina * porPagina).map(t => {
+        campo('lista').innerHTML = lista.slice((atual - 1) * porPagina, atual * porPagina).map(t => {
             const [nome, cor] = STATUS[situacao(t, referencia)];
             return `<tr><td>${esc(t.placa)}</td><td>${esc(dataBR(t.dataTeste))}</td><td>${esc(dataBR(t.validade))}</td><td>${t.resultado === 'aprovado' ? 'Aprovado' : 'Reprovado'}</td><td><span class="badge bg-${cor}${cor === 'warning' ? ' text-dark' : ''}">${nome}</span></td>${['laudo', 'empresa', 'medicao', 'observacoes'].map(c => `<td>${esc(t[c] || '—')}</td>`).join('')}<td><div class="d-flex gap-1"><button type="button" class="btn btn-sm btn-outline-primary" data-acao="editar" data-id="${esc(t._rid)}"${desabilitado}>Editar</button><button type="button" class="btn btn-sm btn-outline-danger" data-acao="excluir" data-id="${esc(t._rid)}"${desabilitado}>Excluir</button></div></td></tr>`;
         }).join('') || `<tr><td colspan="10">${falhaLeitura ? 'Não foi possível carregar os testes.' : pronto() ? 'Nenhum teste encontrado.' : 'Carregando…'}</td></tr>`;
-        renderizarBarra(campo('paginacao'), lista.length, pagina, destino => {
-            pagina = destino;
+        renderizarBarra(campo('paginacao'), lista.length, atual, destino => {
+            pagina = destino === paginas ? null : destino;
             render();
         });
     }
@@ -315,14 +324,15 @@
             const remotos = doc.exists ? doc.data()?.dados : [];
             if (remotos != null && !Array.isArray(remotos)) throw new Error('O histórico no banco não está no formato esperado.');
             const lista = (remotos || []).slice();
-            if (operacao === 'incluir') lista.push(teste);
+            const agora = new Date().toISOString();
+            if (operacao === 'incluir') lista.push({...teste, criadoEm: agora, _alteradoEm: agora});
             else {
                 const i = lista.findIndex(t => t._rid === teste._rid);
                 if (i < 0 || lista[i]._alteradoEm !== teste._alteradoEm) throw new Error('Este teste mudou em outro acesso. Confira o histórico e tente novamente.');
-                if (operacao === 'excluir') lista.splice(i, 1);
-                else lista[i] = {...lista[i], ...teste, _alteradoEm: new Date().toISOString()};
+                const [anterior] = lista.splice(i, 1);
+                if (operacao !== 'excluir') lista.push({...anterior, ...teste, _alteradoEm: agora});
             }
-            tx.set(ref, {dados: lista, atualizadoEm: new Date().toISOString()}, {merge: true});
+            tx.set(ref, {dados: lista, atualizadoEm: agora}, {merge: true});
             return lista;
         });
     }
@@ -337,6 +347,12 @@
             const lista = await salvamentoDados(operacao, teste);
             if (usuarioLogado !== sessao) return;
             if (testes() === antes) dados()[MODULO] = lista;
+            if (operacao !== 'excluir') {
+                // Não deixe um filtro anterior esconder o teste que acabou de ser salvo.
+                if (!historicoFiltrado(hoje()).some(t => t._rid === teste._rid)) limparFiltros();
+                pagina = null;
+                lembrarEntrada();
+            }
             if (operacao !== 'excluir' || edicao?._rid === teste._rid) limpar();
             mensagem(operacao === 'excluir' ? 'Teste excluído.' : 'Teste salvo.');
         } catch (erro) {
@@ -399,11 +415,39 @@
     }
     function limparSessao() {
         falhaLeitura = false;
-        pagina = 1;
+        pagina = null;
         edicao = null;
         if (aberta()) fechar();
         const painel = el('fmPainelOpacidade');
         if (painel) painel.replaceChildren();
     }
-    root.FMOpacidade = { situacao, alertas, validar, filtrar, podeAcessar, aberta, abrir, fechar, render, linhasParaImpressao, marcarAlertas, erroLeitura, limparSessao };
+    function chaveEntrada() {
+        const uid = typeof auth !== 'undefined' && auth.currentUser?.uid;
+        return uid ? 'fmOpacidadeEntrada:' + uid : '';
+    }
+    function lembrarEntrada() {
+        try {
+            const chave = chaveEntrada();
+            if (chave) root.localStorage.setItem(chave, '1');
+        } catch { /* A última página continua acessível sem armazenamento local. */ }
+    }
+    function restaurarEntrada() {
+        if (!podeAcessar()) return;
+        try {
+            const chave = chaveEntrada();
+            if (!chave || root.localStorage.getItem(chave) !== '1') return;
+        } catch { return; }
+        if (!root.FMPaginacaoUniversal && document.readyState === 'loading') {
+            const sessao = usuarioLogado;
+            document.addEventListener('DOMContentLoaded', () => {
+                if (usuarioLogado === sessao) restaurarEntrada();
+            }, { once: true });
+            return;
+        }
+        const link = document.querySelector('.sidebar a[data-module="veiculos"]');
+        if (!link || !el('fmPainelOpacidade') || !root.FMPaginacaoUniversal) return;
+        navegar('veiculos', link);
+        abrir();
+    }
+    root.FMOpacidade = { situacao, alertas, validar, filtrar, podeAcessar, aberta, abrir, fechar, render, linhasParaImpressao, marcarAlertas, erroLeitura, limparSessao, restaurarEntrada };
 })(typeof window === 'undefined' ? globalThis : window);

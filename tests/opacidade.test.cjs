@@ -70,7 +70,7 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
         set(html) {
             assert.match(html, /<fieldset id="fmOp-campos" class="fm-op-grade" disabled>/);
             assert.match(html, /<div class="input-group"><input[^>]+id="fmOp-dataTeste"[\s\S]*?<button[^>]+id="fmOp-botao-dataTeste"/);
-            assert.match(html, /<div class="fm-op-linha-inteira d-flex flex-wrap gap-2 justify-content-end"><button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar<\/button>\s*<button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar<\/button>/);
+            assert.match(html, /<div class="d-flex flex-wrap gap-2 justify-content-end"><button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar<\/button>\s*<button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar<\/button>/);
             for (const [, id] of html.matchAll(/id="([^"]+)"/g)) elemento(id);
         }
     });
@@ -213,11 +213,65 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
     assert.match(barra.innerHTML, /Página 1 de 2/);
     clicarPagina('Última');
     campo('limpar').eventos.click();
-    assert.match(barra.innerHTML, /1&ndash;15 de 21 registros/);
-    assert.match(barra.innerHTML, /Página 1 de 2/);
+    assert.match(barra.innerHTML, /16&ndash;21 de 21 registros/);
+    assert.match(barra.innerHTML, /Página 2 de 2/);
     preencher('fPlaca', 'ZZZ');
     assert.equal(linhasNaTela(), 0);
     assert.doesNotMatch(barra.innerHTML, /<button/);
+
+    // Use uma cópia independente, como o banco, para detectar versões alteradas só no navegador.
+    let remotos = JSON.parse(JSON.stringify(dados.opacidade));
+    app.dbCloud.runTransaction = fn => fn({
+        get: async () => ({ exists: true, data: () => ({ dados: remotos }) }),
+        set(_ref, payload) { remotos = JSON.parse(JSON.stringify(payload.dados)); }
+    });
+    app.setInterval = app.setTimeout = () => 0;
+    vm.runInContext(ler('registro-usuario.js'), app);
+    app.carimbarRegistros();
+    app.confirm = () => true;
+    app.console = { error() {} };
+    const acao = (id, acao) => campo('lista').eventos.click({ target: { closest: () => ({ dataset: { id, acao } }) } });
+    preencher('fPlaca', '');
+    acao('impressao-0', 'excluir');
+    await aguardar();
+    assert.match(campo('retorno').textContent, /Teste excluído/);
+    assert.equal(remotos.length, 20);
+    assert.ok(!remotos.some(t => t._rid === 'impressao-0'));
+    remotos.find(t => t._rid === 'impressao-1')._alteradoEm = '2025-01-01T10:00:00.000Z';
+    acao('impressao-1', 'excluir');
+    await aguardar();
+    assert.match(campo('retorno').textContent, /mudou em outro acesso/);
+    assert.equal(remotos.length, 20);
+
+    const preferencias = new Map();
+    app.auth = { currentUser: { uid: 'usuario-teste' } };
+    app.localStorage = { setItem: (k, v) => preferencias.set(k, v), getItem: k => preferencias.get(k) };
+    app.fmNovoRegistroId = () => 'teste-retroativo';
+    preencher('fPlaca', 'ZZZ');
+    preencher('placa', 'ABC1D23');
+    preencher('resultado', 'reprovado');
+    preencher('dataTeste', '01012024');
+    enviar();
+    await aguardar();
+    assert.equal(campo('fPlaca').value, '');
+    assert.match(barra.innerHTML, /Página 2 de 2/);
+    assert.match(campo('lista').innerHTML, /data-id="teste-retroativo"/);
+    clicarPagina('Primeira');
+    let moduloAberto;
+    app.navegar = id => { moduloAberto = id; };
+    app.document.querySelector = () => ({});
+    app.FMOpacidade.restaurarEntrada();
+    assert.equal(moduloAberto, 'veiculos');
+    assert.match(barra.innerHTML, /Página 2 de 2/);
+    assert.match(campo('lista').innerHTML, /data-id="teste-retroativo"/);
+    moduloAberto = undefined;
+    app.auth.currentUser.uid = 'outro-usuario';
+    app.FMOpacidade.restaurarEntrada();
+    assert.equal(moduloAberto, undefined);
+    app.auth.currentUser.uid = 'usuario-teste';
+    app.usuarioLogado = { tipo: 'user', permissoes: {} };
+    app.FMOpacidade.restaurarEntrada();
+    assert.equal(moduloAberto, undefined);
 });
 
 test('formulário de Opacidade organiza os campos em duas linhas que se ajustam ao painel', () => {
