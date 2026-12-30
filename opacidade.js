@@ -121,9 +121,11 @@
                 <div><label for="fmOp-medicao" class="form-label">Valor medido (com unidade)</label><input id="fmOp-medicao" class="form-control" maxlength="80"></div>
                 <div><label for="fmOp-observacoes" class="form-label">Observações</label><textarea id="fmOp-observacoes" class="form-control" rows="2" maxlength="1000"></textarea></div>
               </div>
-              <div class="d-flex flex-wrap gap-2 justify-content-end"><button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar</button><button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar</button></div>
+              <div class="d-flex flex-wrap gap-2 align-items-center justify-content-end">
+                <div id="fmOp-retorno" class="me-auto" role="status" aria-atomic="true"></div>
+                <button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar</button><button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar</button>
+              </div>
             </fieldset>
-            <p id="fmOp-retorno" class="small mt-2 mb-0" role="status"></p>
           </form>
           <div class="glass-container">
             <h5>Alertas de opacidade</h5><p class="small text-muted">Consideram o último teste de cada veículo ativo, com aviso até 30 dias antes do vencimento.</p>
@@ -142,6 +144,10 @@
             <nav id="fmOp-paginacao" class="pro-pager" aria-label="Paginação do histórico de opacidade"></nav>
           </div>`;
         campo('form').addEventListener('submit', salvar);
+        // Campos obrigatórios inválidos impedem o evento submit no navegador.
+        campo('form').addEventListener('invalid', () => {
+            mensagem('Teste não salvo. Confira os campos obrigatórios destacados no formulário.', 'danger');
+        }, true);
         campo('cancelar').addEventListener('click', () => { limpar(); mensagem(''); });
         campo('resultado').addEventListener('change', atualizarValidade);
         ['dataTeste', 'prazo', 'validade'].forEach(chave => {
@@ -195,12 +201,14 @@
     const aberta = () => el('fmPainelOpacidade')?.hidden === false;
     const carregado = () => !!root.fmModuloCarregado?.(MODULO);
     const pronto = () => podeAcessar() && !falhaLeitura && carregado() && root.fmModuloCarregado?.('veiculos');
-    const mensagem = (texto, erro = false) => {
-        campo('retorno').textContent = texto;
-        campo('retorno').classList.toggle('text-danger', erro);
-    };
-    function avisarGravacao(texto, cor) {
-        mensagem(texto, cor === '#dc3545');
+    function mensagem(texto, tom = 'info') {
+        const retorno = campo('retorno');
+        retorno.className = texto ? `me-auto alert alert-${tom} py-2 px-3 mb-0` : 'me-auto';
+        retorno.textContent = texto;
+    }
+    function avisarGravacao(texto, tom) {
+        mensagem(texto, tom);
+        const cor = { info: '#0d6efd', success: '#198754', danger: '#dc3545' }[tom];
         if (typeof statusNuvem === 'function') statusNuvem(texto, cor);
     }
     function abrir() {
@@ -346,7 +354,7 @@
         const antes = testes();
         salvando = true;
         if (operacao === 'excluir') mensagem('Excluindo teste…');
-        else avisarGravacao('Salvando teste de opacidade no banco…', '#0d6efd');
+        else avisarGravacao('Salvando teste de opacidade no banco…', 'info');
         render();
         let retorno, falhou = false;
         try {
@@ -378,8 +386,9 @@
             salvando = false;
             render();
         }
-        if (operacao === 'excluir') mensagem(retorno, falhou);
-        else avisarGravacao(retorno, falhou ? '#dc3545' : '#198754');
+        const tom = falhou ? 'danger' : 'success';
+        if (operacao === 'excluir') mensagem(retorno, tom);
+        else avisarGravacao(retorno, tom);
     }
     function salvar(evento) {
         evento.preventDefault();
@@ -388,7 +397,7 @@
         teste.dataTeste = dataDigitada(teste.dataTeste);
         const referencia = hoje();
         if (!teste.dataTeste || teste.dataTeste > referencia) {
-            mensagem('Informe uma data de teste válida, até hoje, no formato DD/MM/AAAA.', true);
+            mensagem('Informe uma data de teste válida, até hoje, no formato DD/MM/AAAA.', 'danger');
             campo('dataTeste').focus();
             return;
         }
@@ -396,14 +405,14 @@
         if (prazo) {
             teste.validade = calcularVencimento(teste.dataTeste, prazo);
             if (!teste.validade) {
-                mensagem('Informe um número inteiro positivo de dias que gere uma data de vencimento válida.', true);
+                mensagem('Informe um número inteiro positivo de dias que gere uma data de vencimento válida.', 'danger');
                 campo('prazo').focus();
                 return;
             }
         } else if (teste.validade) {
             teste.validade = dataDigitada(teste.validade);
             if (!teste.validade) {
-                mensagem('Informe uma data de vencimento válida no formato DD/MM/AAAA.', true);
+                mensagem('Informe uma data de vencimento válida no formato DD/MM/AAAA.', 'danger');
                 campo('validade').focus();
                 return;
             }
@@ -415,7 +424,7 @@
         else if (placaOriginal) teste.placa = edicao.placa;
         teste.veiculoId = v ? identificador(v) : (placaOriginal ? edicao.veiculoId || '' : '');
         const erro = validar(teste, frota, edicao);
-        if (erro) { mensagem(erro, true); return; }
+        if (erro) { mensagem(erro, 'danger'); return; }
         const agora = new Date().toISOString();
         gravar(edicao ? 'editar' : 'incluir', {...teste, _rid: edicao?._rid || fmNovoRegistroId(),
             criadoEm: edicao?.criadoEm || agora, _alteradoEm: edicao ? edicao._alteradoEm : agora});
@@ -424,7 +433,7 @@
         const haviaFalha = falhaLeitura;
         falhaLeitura = erro;
         if (aberta() && campo('retorno')) {
-            if (erro) mensagem('Não foi possível ler os testes no banco. Atualize a página para tentar novamente.', true);
+            if (erro) mensagem('Não foi possível ler os testes no banco. Atualize a página para tentar novamente.', 'danger');
             else if (haviaFalha) mensagem('');
             render();
         }

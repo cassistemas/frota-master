@@ -70,7 +70,7 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
         set(html) {
             assert.match(html, /<fieldset id="fmOp-campos" class="fm-op-grade" disabled>/);
             assert.match(html, /<div class="input-group"><input[^>]+id="fmOp-dataTeste"[\s\S]*?<button[^>]+id="fmOp-botao-dataTeste"/);
-            assert.match(html, /<div class="d-flex flex-wrap gap-2 justify-content-end"><button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar<\/button>\s*<button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar<\/button>/);
+            assert.match(html, /<div class="d-flex flex-wrap gap-2 align-items-center justify-content-end">\s*<div id="fmOp-retorno" class="me-auto" role="status" aria-atomic="true"><\/div>\s*<button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar<\/button>\s*<button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar<\/button>/);
             for (const [, id] of html.matchAll(/id="([^"]+)"/g)) elemento(id);
         }
     });
@@ -95,6 +95,11 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
     const preencher = (nome, valor) => { campo(nome).value = valor; campo(nome).eventos.input?.(); };
     const enviar = () => campo('form').eventos.submit({ preventDefault() {} });
     const aguardar = () => new Promise(resolve => setImmediate(resolve));
+
+    campo('form').eventos.invalid();
+    assert.match(campo('retorno').textContent, /Teste não salvo.*campos obrigatórios/);
+    assert.match(campo('retorno').className, /\balert-danger\b/);
+    assert.equal(dados.opacidade.length, 0);
 
     preencher('placa', 'ABC1D23');
     preencher('resultado', 'aprovado');
@@ -135,9 +140,12 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
     assert.equal(avisos.length, 0);
     enviar();
     assert.deepEqual(avisos, [{ texto: 'Salvando teste de opacidade no banco…', cor: '#0d6efd' }]);
+    assert.equal(campo('retorno').textContent, avisos[0].texto);
+    assert.match(campo('retorno').className, /\balert-info\b/);
     await aguardar();
     assert.deepEqual(avisos.at(-1), { texto: 'Teste de opacidade salvo com sucesso.', cor: '#198754' });
     assert.equal(campo('retorno').textContent, avisos.at(-1).texto);
+    assert.match(campo('retorno').className, /\balert-success\b/);
     assert.equal(dados.opacidade[0].validade, '2025-01-01');
     assert.equal('prazo' in dados.opacidade[0], false);
     assert.equal(campo('prazo').value, '');
@@ -172,6 +180,7 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
     assert.deepEqual(avisos.slice(inicioFalha).map(a => a.cor), ['#0d6efd', '#dc3545']);
     assert.match(avisos.at(-1).texto, /Não foi possível salvar o teste de opacidade/);
     assert.equal(campo('retorno').textContent, avisos.at(-1).texto);
+    assert.match(campo('retorno').className, /\balert-danger\b/);
     assert.equal(campo('dataTeste').value, '01/04/2025');
     assert.equal(campo('campos').disabled, false);
     assert.equal(dados.opacidade.length, 2);
