@@ -23,6 +23,20 @@
         const ms = Date.parse(valor + 'T00:00:00Z');
         return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === valor ? ms / DIA : NaN;
     };
+    function dataDigitada(valor) {
+        const texto = valor.trim();
+        const partes = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(texto) || /^(\d{2})(\d{2})(\d{4})$/.exec(texto);
+        if (!partes || partes[3] === '0000') return '';
+        const iso = `${partes[3]}-${partes[2]}-${partes[1]}`;
+        return Number.isFinite(dia(iso)) ? iso : '';
+    }
+    function calcularVencimento(data, prazo) {
+        if (!/^\d+$/.test(prazo)) return '';
+        const dias = Number(prazo);
+        const vencimento = dia(data) + dias;
+        if (!Number.isSafeInteger(dias) || dias < 1 || !Number.isFinite(vencimento) || vencimento > dia('9999-12-31')) return '';
+        return new Date(vencimento * DIA).toISOString().slice(0, 10);
+    }
     const comparar = (a, b) => String(b.dataTeste || '').localeCompare(String(a.dataTeste || '')) ||
         String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')) || String(b._rid || '').localeCompare(String(a._rid || ''));
     const dados = () => typeof db === 'undefined' ? {} : db;
@@ -75,6 +89,13 @@
     const campo = chave => el('fmOp-' + chave);
     let pagina = 1, edicao = null, salvando = false, falhaLeitura = false;
 
+    function entradaData(chave, rotulo, ajuda, obrigatoria = false) {
+        return `<label for="fmOp-${chave}" class="form-label">${rotulo}</label>
+          <div class="input-group"><input type="text" id="fmOp-${chave}" class="form-control" inputmode="numeric" placeholder="DD/MM/AAAA" autocomplete="off" aria-describedby="fmOp-${ajuda}"${obrigatoria ? ' required' : ''} data-enter-ignore>
+          <button type="button" id="fmOp-botao-${chave}" class="btn btn-outline-secondary" aria-label="Abrir calendário: ${rotulo}" aria-controls="fmOp-cal-${chave}" aria-expanded="false">Calendário</button></div>
+          <input type="date" id="fmOp-cal-${chave}" class="form-control mt-1" aria-label="${rotulo} pelo calendário" data-enter-ignore hidden disabled>`;
+    }
+
     function montar() {
         const painel = el('fmPainelOpacidade');
         if (el('fmOp-form')) return;
@@ -83,9 +104,10 @@
             <h4 id="fmTituloOpacidade">Controle de Opacidade</h4>
             <fieldset id="fmOp-campos" class="row g-3" disabled>
               <div class="col-md-4"><label for="fmOp-placa" class="form-label">Veículo pela placa</label><select id="fmOp-placa" class="form-select" required></select></div>
-              <div class="col-sm-4 col-md-3"><label for="fmOp-dataTeste" class="form-label">Data do teste</label><input type="date" id="fmOp-dataTeste" class="form-control" required></div>
-              <div class="col-sm-4 col-md-2"><label for="fmOp-resultado" class="form-label">Resultado</label><select id="fmOp-resultado" class="form-select" required><option value="">Selecione</option><option value="aprovado">Aprovado</option><option value="reprovado">Reprovado</option></select></div>
-              <div class="col-sm-4 col-md-3"><label for="fmOp-validade" class="form-label">Data de validade</label><input type="date" id="fmOp-validade" class="form-control"></div>
+              <div class="col-sm-6 col-md-4">${entradaData('dataTeste', 'Data do teste', 'formatoData', true)}<div id="fmOp-formatoData" class="form-text">Digite com ou sem barras.</div></div>
+              <div class="col-sm-6 col-md-4"><label for="fmOp-resultado" class="form-label">Resultado</label><select id="fmOp-resultado" class="form-select" required><option value="">Selecione</option><option value="aprovado">Aprovado</option><option value="reprovado">Reprovado</option></select></div>
+              <div class="col-sm-6"><label for="fmOp-prazo" class="form-label">Validade em dias (opcional)</label><input type="text" id="fmOp-prazo" class="form-control" inputmode="numeric" placeholder="Ex.: 30" autocomplete="off" aria-describedby="fmOp-ajudaPrazo" data-enter-ignore><div id="fmOp-ajudaPrazo" class="form-text">Contados a partir da data do teste.</div></div>
+              <div class="col-sm-6">${entradaData('validade', 'Data de vencimento', 'ajudaValidade')}<div id="fmOp-ajudaValidade" class="form-text" aria-live="polite">Deixe o prazo em branco para informar a data manualmente.</div></div>
               <div class="col-md-4"><label for="fmOp-laudo" class="form-label">Número do laudo</label><input id="fmOp-laudo" class="form-control" maxlength="100"></div>
               <div class="col-md-4"><label for="fmOp-empresa" class="form-label">Empresa responsável</label><input id="fmOp-empresa" class="form-control" maxlength="150"></div>
               <div class="col-md-4"><label for="fmOp-medicao" class="form-label">Valor medido (com unidade)</label><input id="fmOp-medicao" class="form-control" maxlength="80"></div>
@@ -113,7 +135,41 @@
         campo('form').addEventListener('submit', salvar);
         campo('cancelar').addEventListener('click', () => { limpar(); mensagem(''); });
         campo('resultado').addEventListener('change', atualizarValidade);
-        campo('dataTeste').addEventListener('change', atualizarValidade);
+        ['dataTeste', 'prazo', 'validade'].forEach(chave => {
+            const input = campo(chave);
+            input.addEventListener('input', atualizarValidade);
+            input.addEventListener('keydown', evento => {
+                if (evento.key === 'Enter' && !evento.isComposing) evento.preventDefault();
+            });
+        });
+        ['dataTeste', 'validade'].forEach(chave => {
+            const input = campo(chave);
+            const calendario = campo('cal-' + chave);
+            const botao = campo('botao-' + chave);
+            input.addEventListener('blur', () => {
+                const data = dataDigitada(input.value);
+                if (data) input.value = dataBR(data);
+            });
+            botao.addEventListener('click', () => {
+                if (!calendario.hidden) { fecharCalendario(chave); return; }
+                calendario.value = dataDigitada(input.value);
+                calendario.hidden = false;
+                calendario.disabled = false;
+                botao.setAttribute('aria-expanded', 'true');
+                calendario.focus();
+                try { calendario.showPicker?.(); } catch { /* O seletor nativo continua disponível no campo. */ }
+            });
+            calendario.addEventListener('change', () => {
+                if (!calendario.value) return;
+                input.value = dataBR(calendario.value);
+                fecharCalendario(chave);
+                atualizarValidade();
+                input.focus();
+            });
+            calendario.addEventListener('keydown', evento => {
+                if (evento.key === 'Enter' && !evento.isComposing) evento.preventDefault();
+            });
+        });
         const filtros = ['fPlaca', 'fSituacao', 'fInicio', 'fFim'];
         [...filtros, 'placa', 'resultado'].forEach(chave => campo(chave).setAttribute('data-enter-ignore', ''));
         filtros.forEach(chave => campo(chave).addEventListener('input', () => { pagina = 1; render(); }));
@@ -150,10 +206,32 @@
         el('fmPainelOpacidade').hidden = true;
         el('fmCadastroVeiculos').classList.remove('hidden');
     }
+    function fecharCalendario(chave) {
+        const calendario = campo('cal-' + chave);
+        calendario.hidden = true;
+        calendario.disabled = true;
+        campo('botao-' + chave).setAttribute('aria-expanded', 'false');
+    }
     function atualizarValidade() {
-        campo('dataTeste').max = hoje();
-        campo('validade').min = campo('dataTeste').value;
-        campo('validade').required = campo('resultado').value === 'aprovado';
+        const prazo = campo('prazo').value.trim();
+        const validade = campo('validade');
+        const calculada = prazo !== '';
+        campo('cal-dataTeste').max = hoje();
+        campo('cal-validade').min = dataDigitada(campo('dataTeste').value);
+        campo('botao-validade').disabled = calculada;
+        if (calculada) {
+            fecharCalendario('validade');
+            const vencimento = calcularVencimento(dataDigitada(campo('dataTeste').value), prazo);
+            validade.value = vencimento ? dataBR(vencimento) : '';
+        } else if (validade.readOnly) {
+            validade.value = '';
+        }
+        validade.readOnly = calculada;
+        validade.required = !calculada && campo('resultado').value === 'aprovado';
+        const ajuda = campo('ajudaValidade');
+        const texto = calculada ? (validade.value ? `Vencimento calculado: ${validade.value}.` : 'Informe uma data do teste válida e um prazo em dias corridos.') :
+            'Deixe o prazo em branco para informar a data manualmente.';
+        if (ajuda.textContent !== texto) ajuda.textContent = texto;
     }
     function preencherPlacas(selecionada = campo('placa').value) {
         const opcoes = new Map(veiculos().map(v => [placa(v.vplaca), `${v.vplaca}${v.vmodelo ? ' — ' + v.vmodelo : ''}${ativo(v) ? '' : ' (inativo)'}`]));
@@ -165,14 +243,20 @@
     function limpar() {
         edicao = null;
         campo('form').reset();
+        ['dataTeste', 'validade'].forEach(fecharCalendario);
         campo('salvar').textContent = 'Salvar teste';
         campo('cancelar').hidden = true;
         atualizarValidade();
     }
     function editar(teste) {
         edicao = teste;
+        ['dataTeste', 'validade'].forEach(fecharCalendario);
         preencherPlacas(placa(placaAtual(teste)));
-        campos.filter(c => c !== 'placa').forEach(c => { campo(c).value = teste[c] || ''; });
+        campo('prazo').value = '';
+        campo('validade').readOnly = false;
+        campos.filter(c => c !== 'placa').forEach(c => {
+            campo(c).value = (c === 'dataTeste' || c === 'validade') && teste[c] ? dataBR(teste[c]) : teste[c] || '';
+        });
         atualizarValidade();
         campo('salvar').textContent = 'Salvar alterações';
         campo('cancelar').hidden = false;
@@ -261,6 +345,29 @@
         evento.preventDefault();
         if (!pronto() || salvando) return;
         const teste = Object.fromEntries(campos.map(c => [c, campo(c).value.trim()]));
+        teste.dataTeste = dataDigitada(teste.dataTeste);
+        const referencia = hoje();
+        if (!teste.dataTeste || teste.dataTeste > referencia) {
+            mensagem('Informe uma data de teste válida, até hoje, no formato DD/MM/AAAA.', true);
+            campo('dataTeste').focus();
+            return;
+        }
+        const prazo = campo('prazo').value.trim();
+        if (prazo) {
+            teste.validade = calcularVencimento(teste.dataTeste, prazo);
+            if (!teste.validade) {
+                mensagem('Informe um número inteiro positivo de dias que gere uma data de vencimento válida.', true);
+                campo('prazo').focus();
+                return;
+            }
+        } else if (teste.validade) {
+            teste.validade = dataDigitada(teste.validade);
+            if (!teste.validade) {
+                mensagem('Informe uma data de vencimento válida no formato DD/MM/AAAA.', true);
+                campo('validade').focus();
+                return;
+            }
+        }
         const frota = veiculos();
         const v = frota.find(v => placa(v.vplaca) === teste.placa);
         const placaOriginal = edicao && teste.placa === placa(edicao.placa);

@@ -54,6 +54,101 @@ test('histórico filtra por placa, situação e datas inclusivas sem remover tes
     assert.deepEqual(filtrar(lista, { placa: 'abc-1', situacao: 'vencer', inicio: '2026-06-01', fim: '2026-06-01' }, referencia), [aprovado]);
 });
 
+test('formulário aceita data manual e calcula o vencimento em dias sem salvar ao pressionar Enter', async () => {
+    const elementos = new Map();
+    function elemento(id) {
+        if (!elementos.has(id)) elementos.set(id, {
+            value: '', hidden: true, eventos: {},
+            addEventListener(nome, fn) { this.eventos[nome] = fn; },
+            setAttribute() {}, focus() {},
+            classList: { add() {}, toggle() {} }
+        });
+        return elementos.get(id);
+    }
+    const campo = nome => elemento('fmOp-' + nome);
+    Object.defineProperty(elemento('fmPainelOpacidade'), 'innerHTML', {
+        set(html) { for (const [, id] of html.matchAll(/id="([^"]+)"/g)) elemento(id); }
+    });
+    const dados = { veiculos: frota, opacidade: [] };
+    const app = vm.createContext({
+        document: { getElementById: id => elementos.get(id) },
+        usuarioLogado: { tipo: 'admin' }, db: dados, fmModuloCarregado: () => true,
+        fmAbaCadastros() {}, fmNovoRegistroId: () => 'teste',
+        dbCloud: {
+            collection: () => ({ doc: () => ({}) }),
+            runTransaction: fn => fn({ get: async () => ({ exists: true, data: () => ({ dados: dados.opacidade }) }), set() {} })
+        }
+    });
+    vm.runInContext(ler('opacidade.js'), app);
+    elemento('fmCadastroVeiculos');
+    app.FMOpacidade.abrir();
+    campo('form').reset = () => { for (const nome of ['placa', 'resultado', 'dataTeste', 'prazo', 'validade']) campo(nome).value = ''; };
+    const preencher = (nome, valor) => { campo(nome).value = valor; campo(nome).eventos.input?.(); };
+    const enviar = () => campo('form').eventos.submit({ preventDefault() {} });
+    const aguardar = () => new Promise(resolve => setImmediate(resolve));
+
+    preencher('placa', 'ABC1D23');
+    preencher('resultado', 'aprovado');
+    preencher('dataTeste', '01062025');
+    preencher('prazo', '30');
+    assert.equal(campo('validade').value, '01/07/2025');
+    assert.equal(campo('validade').readOnly, true);
+    assert.equal(campo('botao-validade').disabled, true);
+    preencher('prazo', '');
+    assert.equal(campo('validade').readOnly, false);
+    assert.equal(campo('validade').value, '');
+    campo('botao-validade').eventos.click();
+    assert.equal(campo('cal-validade').hidden, false);
+    campo('cal-validade').value = '2025-07-10';
+    campo('cal-validade').eventos.change();
+    assert.equal(campo('validade').value, '10/07/2025');
+    assert.equal(campo('cal-validade').hidden, true);
+    preencher('dataTeste', '28/02/2024');
+    preencher('prazo', '1');
+    assert.equal(campo('validade').value, '29/02/2024');
+    preencher('dataTeste', '28/02/2025');
+    assert.equal(campo('validade').value, '01/03/2025');
+    preencher('dataTeste', '31/12/2024');
+    assert.equal(campo('validade').value, '01/01/2025');
+    for (const nome of ['dataTeste', 'prazo', 'validade']) {
+        let bloqueou = false;
+        campo(nome).eventos.keydown({ key: 'Enter', preventDefault() { bloqueou = true; } });
+        assert.equal(bloqueou, true);
+    }
+    assert.equal(dados.opacidade.length, 0);
+    for (const invalido of ['0', '-2', '1.5', '1e2', '9007199254740991']) {
+        preencher('prazo', invalido);
+        assert.equal(campo('validade').value, '');
+        enviar();
+        assert.match(campo('retorno').textContent, /inteiro positivo/);
+    }
+    preencher('prazo', '1');
+    enviar();
+    await aguardar();
+    assert.equal(dados.opacidade[0].validade, '2025-01-01');
+    assert.equal('prazo' in dados.opacidade[0], false);
+    assert.equal(campo('prazo').value, '');
+    assert.equal(campo('validade').readOnly, false);
+
+    preencher('placa', 'ABC1D23');
+    preencher('resultado', 'aprovado');
+    preencher('dataTeste', '31/02/2025');
+    enviar();
+    assert.match(campo('retorno').textContent, /data de teste válida/);
+    preencher('dataTeste', '01032025');
+    campo('dataTeste').eventos.blur({ target: campo('dataTeste') });
+    assert.equal(campo('dataTeste').value, '01/03/2025');
+    preencher('validade', '31/04/2025');
+    enviar();
+    assert.match(campo('retorno').textContent, /data de vencimento válida/);
+    assert.equal(dados.opacidade.length, 1);
+    preencher('validade', '31/03/2025');
+    enviar();
+    await aguardar();
+    assert.equal(dados.opacidade[1].dataTeste, '2025-03-01');
+    assert.equal(dados.opacidade[1].validade, '2025-03-31');
+});
+
 test('aba está ligada ao cadastro e aos alertas do painel e herda acesso de Veículos', () => {
     const html = ler('index.html');
     assert.match(html, /id="fmAbasCadastro-veiculos"/);
