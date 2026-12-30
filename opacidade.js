@@ -264,7 +264,7 @@
         const status = situacao(t, referencia);
         const info = status === 'reprovado' ? 'Reprovado — providencie um novo teste' :
             `${STATUS[status][0]} — validade: ${esc(dataBR(t.validade))}`;
-        return `<div class="alerta-item ${status === 'vencer' ? 'alerta-proximo' : 'alerta-vencido'}"><b>${esc(placaAtual(t))}</b> · Opacidade: ${info}</div>`;
+        return `<div class="alerta-item ${status === 'vencer' ? 'alerta-atencao' : 'alerta-vencido'}"><b>${esc(placaAtual(t))}</b> · Opacidade: ${info}</div>`;
     }
     function marcarAlertas(lista) {
         if (!pronto()) return;
