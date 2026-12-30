@@ -51,11 +51,22 @@ function fmAbaCadastros(modulo, tabelaId) {
         const alvo = tabela.closest('.table-responsive') || tabela;
         alvo.before(abas);
     }
-    abas.innerHTML = [false, true].map(inativos => `<button type="button" class="btn btn-sm ${fmExibirInativos[modulo] === inativos ? 'btn-primary' : 'btn-outline-secondary'}" aria-pressed="${fmExibirInativos[modulo] === inativos}" onclick="fmTrocarAbaCadastros('${modulo}',${inativos})">${inativos ? 'Inativos' : 'Ativos'}</button>`).join('');
+    const controleOpacidade = modulo === 'veiculos' && window.FMOpacidade?.podeAcessar() ? window.FMOpacidade : null;
+    const opacidade = controleOpacidade?.aberta();
+    abas.innerHTML = [false, true].map(inativos => {
+        const selecionada = !opacidade && fmExibirInativos[modulo] === inativos;
+        return `<button type="button" class="btn btn-sm ${selecionada ? 'btn-primary' : 'btn-outline-secondary'}" aria-pressed="${selecionada}" onclick="fmTrocarAbaCadastros('${modulo}',${inativos})">${inativos ? 'Inativos' : 'Ativos'}</button>`;
+    }).join('');
+    if (controleOpacidade) {
+        abas.insertAdjacentHTML('beforeend', `<button type="button" class="btn btn-sm ${opacidade ? 'btn-primary' : 'btn-outline-secondary'}" aria-controls="fmPainelOpacidade" aria-pressed="${!!opacidade}" onclick="FMOpacidade.abrir()">Opacidade</button>`);
+        if (opacidade) controleOpacidade.render();
+    }
 }
 
 function fmTrocarAbaCadastros(modulo, inativos) {
-    if (fmExibirInativos[modulo] === inativos) return;
+    const saiuOpacidade = modulo === 'veiculos' && window.FMOpacidade?.aberta();
+    if (saiuOpacidade) window.FMOpacidade.fechar();
+    if (!saiuOpacidade && fmExibirInativos[modulo] === inativos) return;
     fmExibirInativos[modulo] = inativos;
     PAGINACAO.paginas[modulo] = 1;
     renderModulo(modulo);

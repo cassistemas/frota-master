@@ -140,6 +140,7 @@
         body.sb-is-collapsed .main{margin-left:78px}
         .main{margin-left:274px;padding:30px}
         .hidden{display:none!important}
+        #fmPainelOpacidade[hidden],#fmPainelOpacidade [hidden]{display:none!important}
         .glass-container{background:#fff;padding:20px;border-radius:12px;border:1px solid #e2e8f0;margin-bottom:20px;box-shadow:0 1px 3px rgba(0,0,0,0.05)}
         .stat-card{border-left:4px solid var(--accent);padding:15px;background:#fff;border-radius:8px}
         .dashboard-page{max-width:1500px}
@@ -1785,6 +1786,8 @@ onclick="exportarExcel('saidaVeiculos')">
 
     <div id="veiculos" class="hidden">
         <h3>🚗 Veículos</h3>
+        <div id="fmAbasCadastro-veiculos" class="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="Abas de Veículos"></div>
+        <div id="fmCadastroVeiculos">
         <div class="glass-container">
             <input type="hidden" id="v_idx">
             <div class="row g-3">
@@ -1884,6 +1887,8 @@ onclick="exportarExcel('saidaVeiculos')">
 </tr></thead><tbody id="listaVeiculos"></tbody></table>
 <div id="paginacaoVeiculos"></div>
         </div>
+        </div>
+        <section id="fmPainelOpacidade" aria-labelledby="fmTituloOpacidade" hidden></section>
     </div>
 
     <div id="motoristas" class="hidden">
@@ -3828,7 +3833,8 @@ function formatarDataBR(data){
 }
 </style>
 <script src="./diarias-paginacao.js?v=1"></script>
-<script src="./paginacao.js?v=20261210-cadastros-inativos"></script>
+<script src="./paginacao.js?v=20261210-opacidade"></script>
+<script src="./opacidade.js?v=1"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
@@ -3851,6 +3857,7 @@ const dbCloud = firebase.firestore();
 // permanece desativado para impedir que listas antigas voltem após importações.
 const MAP={
     veiculos:'FM_V',
+    opacidade:'FM_OPACIDADE',
     historicoKm:'FM_HKM',
     motoristas:'FM_M',
     terceiros:'FM_TER',
@@ -3883,8 +3890,8 @@ const MAP={
     gestaoDepreciacoes:'FM_GDEP',
     implementos:'FM_IMPL',
 };
-// Plantões e Mobilidade herdam o acesso de Diárias, sem módulos próprios no menu.
-const MODULOS = Object.keys(MAP).filter(mod => !['plantoes', 'mobilidade'].includes(mod)).concat(['manual']);
+// Plantões e Mobilidade herdam o acesso de Diárias; Opacidade herda o de Veículos.
+const MODULOS = Object.keys(MAP).filter(mod => !['plantoes', 'mobilidade', 'opacidade'].includes(mod)).concat(['manual']);
 let db={}
 let chart
 let usuarioLogado = null;
@@ -4140,9 +4147,8 @@ function salvarNuvem(modulos, opcoes){
         return fmAssinaturaModulo(db[mod]) !== window.fmAssinaturasBanco[mod];
     });
     if(preLancamentosAlterados && alvos.indexOf('preLancamentos') === -1) alvos.push('preLancamentos');
-    // Os lançamentos de Mobilidade são gravados em transação para evitar
-    // duplicidade de dias e alterações sobre uma revisão desatualizada.
-    alvos = alvos.filter(function(mod, i){ return mod !== 'mobilidade' && Array.isArray(db[mod]) && alvos.indexOf(mod) === i; });
+    // Mobilidade e Opacidade gravam em transação; não sobrescrever seus dados pelo envio geral.
+    alvos = alvos.filter(function(mod, i){ return !['mobilidade', 'opacidade'].includes(mod) && Array.isArray(db[mod]) && alvos.indexOf(mod) === i; });
 
     // Marca a alteracao antes de conferir a leitura. Se o usuario salvar muito
     // cedo, ela espera a primeira resposta confirmada do servidor e sera unida.
@@ -5737,6 +5743,7 @@ function iniciarSistema(){
 function escutarDados(modulo){
 
     if(modulo === 'mobilidade' && (!usuarioLogado || (usuarioLogado.tipo !== 'admin' && usuarioLogado.permissoes?.diarias !== true))) return;
+    if(modulo === 'opacidade' && !window.FMOpacidade?.podeAcessar()) return;
     if(!window.fmEscutasDados) window.fmEscutasDados = {};
     if(window.fmEscutasDados[modulo]) return;
 
@@ -5772,6 +5779,22 @@ function escutarDados(modulo){
             db.mobilidade = Array.isArray(dados) ? dados : [];
             window.fmModulosCarregados.mobilidade = true;
             window.FMMobilidade?.erroLeitura(false);
+            return;
+        }
+
+        if(modulo === 'opacidade'){
+            if(veioDoCache || !window.FMOpacidade?.podeAcessar()) return;
+            const lista = doc.exists ? doc.data()?.dados : [];
+            if(!Array.isArray(lista)){
+                window.fmModulosCarregados.opacidade = false;
+                window.FMOpacidade.erroLeitura(true);
+                return;
+            }
+            db.opacidade = lista.filter(r => r && typeof r === 'object');
+            window.fmModulosCarregados.opacidade = true;
+            window.fmAssinaturasBanco.opacidade = fmAssinaturaModulo(db.opacidade);
+            window.FMOpacidade.erroLeitura(false);
+            if(window.fmModuloVisivel('dashboard')) renderDashboard();
             return;
         }
 
@@ -5902,6 +5925,10 @@ function escutarDados(modulo){
         if(modulo === 'mobilidade'){
             window.fmModulosCarregados.mobilidade = false;
             window.FMMobilidade?.erroLeitura(true);
+        }
+        if(modulo === 'opacidade'){
+            window.fmModulosCarregados.opacidade = false;
+            window.FMOpacidade?.erroLeitura(true);
         }
         if(typeof window.fmBancoLeituraRecusada === "function") window.fmBancoLeituraRecusada(err);
     });
@@ -6977,6 +7004,7 @@ const escaparSaida = valor => String(valor == null ? "" : valor).replace(/[&<>"'
     `);
 });
 
+    if (typeof window !== 'undefined') window.FMOpacidade?.marcarAlertas(alertas);
     document.getElementById('listaAlertasRapidos').innerHTML = alertas.join('');
     document.getElementById('d_alertas').innerText = alertas.length;
     document.getElementById('d_alertas').innerText = alertas.length;
@@ -7577,7 +7605,7 @@ window.fmDeduplicarLista = fmDeduplicarLista;
 
 window.fmConferirDuplicados = function(){
     if(typeof auth === "undefined" || !auth.currentUser){ alert("Entre no sistema para conferir o banco."); return; }
-    var mods = fmModulosBackup().filter(function(mod){ return mod !== 'mobilidade'; });
+    var mods = fmModulosBackup().filter(function(mod){ return !['mobilidade', 'opacidade'].includes(mod); });
     fmCarregarBancoParaImportacao(mods).then(function(falhas){
         if(falhas.length) throw new Error("Nao foi possivel ler: " + falhas.join(", "));
         var resumo = [], total = 0, alterados = [];
@@ -7716,6 +7744,7 @@ function fmModulosBackup(){
     if(!usuarioLogado || (usuarioLogado.tipo !== 'admin' && usuarioLogado.permissoes?.diarias !== true)){
         lista = lista.filter(function(mod){ return mod !== 'mobilidade'; });
     }
+    if(!window.FMOpacidade?.podeAcessar()) lista = lista.filter(function(mod){ return mod !== 'opacidade'; });
     ["fretes","detran"].forEach(function(m){ if(lista.indexOf(m) === -1) lista.push(m); });
     return lista;
 }
@@ -7755,15 +7784,19 @@ function fmAplicarBackup(conteudoBruto){
         return;
     }
 
-    // Uma restauração genérica poderia misturar tarifas e reativar lançamentos cancelados.
-    var notaMobilidade = '';
+    // Preserve os módulos mantidos por transação: a mesclagem genérica pode reativar itens excluídos.
+    var notasImportacao = '';
     if(Array.isArray(conteudo.mobilidade)){
         delete conteudo.mobilidade;
-        notaMobilidade = '\n\nA Mobilidade ficará como está no banco. Seus lançamentos não são restaurados por esta importação.';
+        notasImportacao += '\n\nA Mobilidade ficará como está no banco. Seus lançamentos não são restaurados por esta importação.';
+    }
+    if(Array.isArray(conteudo.opacidade)){
+        delete conteudo.opacidade;
+        notasImportacao += '\n\nO histórico de Opacidade ficará como está no banco e não será restaurado por esta importação.';
     }
     var mods = Object.keys(conteudo);
-    if(!mods.length){ alert('Não há módulos compatíveis com esta importação.' + notaMobilidade); return; }
-    if(!confirm("Importar este backup?\n\nO sistema atualizará cadastros equivalentes, preservará campos preenchidos e acrescentará somente registros realmente novos." + notaMobilidade)) return;
+    if(!mods.length){ alert('Não há módulos compatíveis com esta importação.' + notasImportacao); return; }
+    if(!confirm("Importar este backup?\n\nO sistema atualizará cadastros equivalentes, preservará campos preenchidos e acrescentará somente registros realmente novos." + notasImportacao)) return;
     statusNuvem("Conferindo banco antes de importar...", "#0d6efd");
     var preparar = fmCarregarBancoParaImportacao(mods);
     preparar.then(function(falhasLeitura){
@@ -8671,6 +8704,12 @@ if(!usuarioLogado.nome){
         delete window.fmAssinaturasBanco.mobilidade;
         db.mobilidade = [];
         window.FMMobilidade?.limparSessao();
+        window.fmEscutasDados?.opacidade?.();
+        if(window.fmEscutasDados) delete window.fmEscutasDados.opacidade;
+        delete window.fmModulosCarregados.opacidade;
+        delete window.fmAssinaturasBanco.opacidade;
+        db.opacidade = [];
+        window.FMOpacidade?.limparSessao();
         var botao = document.querySelector('#loginTela button[onclick="fazerLogin()"]');
         if(botao) botao.disabled = false;
     }
