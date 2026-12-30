@@ -185,19 +185,34 @@ body {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, .14);
 }
 
-/* Opacidade: a grade acompanha a largura útil, mesmo com a barra lateral aberta. */
-#fmOp-form { padding: clamp(.75rem, 2vw, 1.25rem); }
+/* Opacidade: duas linhas quando há espaço no painel, inclusive com a barra lateral aberta. */
+#fmOp-form {
+  padding: clamp(.75rem, 2vw, 1.25rem);
+  container: fm-opacidade / inline-size;
+}
 #fmOp-form > h4 { margin-bottom: .75rem; }
 #fmOp-form .fm-op-grade {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .65rem;
+  width: 100%;
+  min-width: 0;
+}
+#fmOp-form .fm-op-linha {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
   align-items: start;
   gap: .65rem .85rem;
-  width: 100%;
-  min-width: 0;
 }
-#fmOp-form .fm-op-grade > div { min-width: 0; }
-#fmOp-form .fm-op-linha-inteira { grid-column: 1 / -1; }
+#fmOp-form .fm-op-linha > div { min-width: 0; }
+@container fm-opacidade (min-width: 50rem) {
+  #fmOp-form .fm-op-linha-teste {
+    grid-template-columns: minmax(0, .9fr) minmax(0, 1.25fr) minmax(0, .9fr) minmax(0, 1.05fr) minmax(0, 1.25fr);
+  }
+  #fmOp-form .fm-op-linha-laudo {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.8fr);
+  }
+}
 #fmOp-form .form-label {
   display: block;
   margin-bottom: .2rem;

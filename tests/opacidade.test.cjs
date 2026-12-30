@@ -220,12 +220,15 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
     assert.doesNotMatch(barra.innerHTML, /<button/);
 });
 
-test('formulário de Opacidade usa a largura do painel e mantém os controles de data juntos', () => {
+test('formulário de Opacidade organiza os campos em duas linhas que se ajustam ao painel', () => {
+    const js = ler('opacidade.js');
+    assert.match(js, /class="fm-op-linha fm-op-linha-teste"[\s\S]*?id="fmOp-placa"[\s\S]*?entradaData\('dataTeste'[\s\S]*?id="fmOp-resultado"[\s\S]*?id="fmOp-prazo"[\s\S]*?entradaData\('validade'[\s\S]*?class="fm-op-linha fm-op-linha-laudo"[\s\S]*?id="fmOp-laudo"[\s\S]*?id="fmOp-empresa"[\s\S]*?id="fmOp-medicao"[\s\S]*?id="fmOp-observacoes"/);
     const css = ler('pro-ui.css');
     const [, grade] = css.match(/#fmOp-form \.fm-op-grade\s*\{([^}]+)\}/);
-    assert.match(grade, /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(100%,/);
     assert.match(grade, /\bwidth:\s*100%/);
     assert.doesNotMatch(grade, /max-width:/);
+    assert.match(css, /#fmOp-form \.fm-op-linha\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(100%,/);
+    assert.match(css, /@container fm-opacidade[^{]*\{\s*#fmOp-form \.fm-op-linha-teste\s*\{[^}]*\}\s*#fmOp-form \.fm-op-linha-laudo/);
     assert.match(css, /#fmOp-form \.input-group\s*\{\s*flex-wrap:\s*nowrap;/);
 });
 
