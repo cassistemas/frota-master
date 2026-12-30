@@ -68,7 +68,9 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
     const campo = nome => elemento('fmOp-' + nome);
     Object.defineProperty(elemento('fmPainelOpacidade'), 'innerHTML', {
         set(html) {
-            assert.match(html, /<button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar<\/button>\s*<button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar<\/button>/);
+            assert.match(html, /<fieldset id="fmOp-campos" class="fm-op-grade" disabled>/);
+            assert.match(html, /<div class="input-group"><input[^>]+id="fmOp-dataTeste"[\s\S]*?<button[^>]+id="fmOp-botao-dataTeste"/);
+            assert.match(html, /<div class="fm-op-linha-inteira d-flex flex-wrap gap-2 justify-content-end"><button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar<\/button>\s*<button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar<\/button>/);
             for (const [, id] of html.matchAll(/id="([^"]+)"/g)) elemento(id);
         }
     });

@@ -102,17 +102,17 @@
         painel.innerHTML = `
           <form id="fmOp-form" class="glass-container">
             <h4 id="fmTituloOpacidade">Controle de Opacidade</h4>
-            <fieldset id="fmOp-campos" class="row g-3" disabled>
-              <div class="col-md-4"><label for="fmOp-placa" class="form-label">Veículo pela placa</label><select id="fmOp-placa" class="form-select" required></select></div>
-              <div class="col-sm-6 col-md-4">${entradaData('dataTeste', 'Data do teste', 'formatoData', true)}<div id="fmOp-formatoData" class="form-text">Digite com ou sem barras.</div></div>
-              <div class="col-sm-6 col-md-4"><label for="fmOp-resultado" class="form-label">Resultado</label><select id="fmOp-resultado" class="form-select" required><option value="">Selecione</option><option value="aprovado">Aprovado</option><option value="reprovado">Reprovado</option></select></div>
-              <div class="col-sm-6"><label for="fmOp-prazo" class="form-label">Validade em dias (opcional)</label><input type="text" id="fmOp-prazo" class="form-control" inputmode="numeric" placeholder="Ex.: 30" autocomplete="off" aria-describedby="fmOp-ajudaPrazo" data-enter-ignore><div id="fmOp-ajudaPrazo" class="form-text">Contados a partir da data do teste.</div></div>
-              <div class="col-sm-6">${entradaData('validade', 'Data de vencimento', 'ajudaValidade')}<div id="fmOp-ajudaValidade" class="form-text" aria-live="polite">Deixe o prazo em branco para informar a data manualmente.</div></div>
-              <div class="col-md-4"><label for="fmOp-laudo" class="form-label">Número do laudo</label><input id="fmOp-laudo" class="form-control" maxlength="100"></div>
-              <div class="col-md-4"><label for="fmOp-empresa" class="form-label">Empresa responsável</label><input id="fmOp-empresa" class="form-control" maxlength="150"></div>
-              <div class="col-md-4"><label for="fmOp-medicao" class="form-label">Valor medido (com unidade)</label><input id="fmOp-medicao" class="form-control" maxlength="80"></div>
-              <div class="col-12"><label for="fmOp-observacoes" class="form-label">Observações</label><textarea id="fmOp-observacoes" class="form-control" rows="2" maxlength="1000"></textarea></div>
-              <div class="col-12 d-flex gap-2 justify-content-end"><button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar</button><button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar</button></div>
+            <fieldset id="fmOp-campos" class="fm-op-grade" disabled>
+              <div><label for="fmOp-placa" class="form-label">Veículo pela placa</label><select id="fmOp-placa" class="form-select" required></select></div>
+              <div>${entradaData('dataTeste', 'Data do teste', 'formatoData', true)}<div id="fmOp-formatoData" class="form-text">Digite com ou sem barras.</div></div>
+              <div><label for="fmOp-resultado" class="form-label">Resultado</label><select id="fmOp-resultado" class="form-select" required><option value="">Selecione</option><option value="aprovado">Aprovado</option><option value="reprovado">Reprovado</option></select></div>
+              <div><label for="fmOp-prazo" class="form-label">Validade em dias (opcional)</label><input type="text" id="fmOp-prazo" class="form-control" inputmode="numeric" placeholder="Ex.: 30" autocomplete="off" aria-describedby="fmOp-ajudaPrazo" data-enter-ignore><div id="fmOp-ajudaPrazo" class="form-text">Contados a partir da data do teste.</div></div>
+              <div>${entradaData('validade', 'Data de vencimento', 'ajudaValidade')}<div id="fmOp-ajudaValidade" class="form-text" aria-live="polite">Deixe o prazo em branco para informar a data manualmente.</div></div>
+              <div><label for="fmOp-laudo" class="form-label">Número do laudo</label><input id="fmOp-laudo" class="form-control" maxlength="100"></div>
+              <div><label for="fmOp-empresa" class="form-label">Empresa responsável</label><input id="fmOp-empresa" class="form-control" maxlength="150"></div>
+              <div><label for="fmOp-medicao" class="form-label">Valor medido (com unidade)</label><input id="fmOp-medicao" class="form-control" maxlength="80"></div>
+              <div class="fm-op-linha-inteira"><label for="fmOp-observacoes" class="form-label">Observações</label><textarea id="fmOp-observacoes" class="form-control" rows="2" maxlength="1000"></textarea></div>
+              <div class="fm-op-linha-inteira d-flex flex-wrap gap-2 justify-content-end"><button type="button" id="fmOp-cancelar" class="btn btn-outline-secondary">Cancelar</button><button id="fmOp-salvar" class="btn btn-primary" type="submit">Salvar</button></div>
             </fieldset>
             <p id="fmOp-retorno" class="small mt-2 mb-0" role="status"></p>
           </form>

@@ -185,6 +185,37 @@ body {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, .14);
 }
 
+/* Opacidade: a grade acompanha a largura útil, mesmo com a barra lateral aberta. */
+#fmOp-form { padding: clamp(.75rem, 2vw, 1.25rem); }
+#fmOp-form > h4 { margin-bottom: .75rem; }
+#fmOp-form .fm-op-grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
+  align-items: start;
+  gap: .65rem .85rem;
+  max-width: 58rem;
+  min-width: 0;
+}
+#fmOp-form .fm-op-grade > div { min-width: 0; }
+#fmOp-form .fm-op-linha-inteira { grid-column: 1 / -1; }
+#fmOp-form .form-label {
+  display: block;
+  margin-bottom: .2rem;
+  line-height: 1.25;
+}
+#fmOp-form :is(.form-control, .form-select, .btn) {
+  min-height: 2.125rem;
+  padding: .3rem .55rem;
+  font-size: .8125rem;
+  line-height: 1.35;
+}
+#fmOp-form .form-select { padding-right: 2rem; }
+#fmOp-form .input-group > .form-control { min-width: 0; }
+#fmOp-form .input-group > .btn { white-space: nowrap; }
+#fmOp-form .form-text { margin-top: .2rem; line-height: 1.25; }
+#fmOp-form textarea { resize: vertical; }
+#fmOp-form > #fmOp-retorno:empty { display: none; }
+
 /* Competência opcional: somente os campos montados pelo helper de despesas. */
 .fm-competencia-despesa {
   position: relative;
