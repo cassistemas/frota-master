@@ -75,9 +75,11 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
         }
     });
     const dados = { veiculos: frota, opacidade: [] };
+    const avisos = [];
     const app = vm.createContext({
         document: { readyState: 'loading', addEventListener() {}, getElementById: id => elementos.get(id) },
         usuarioLogado: { tipo: 'admin' }, db: dados, fmModuloCarregado: () => true,
+        statusNuvem: (texto, cor) => avisos.push({ texto, cor }), console: { error() {} },
         fmAbaCadastros() {}, fmNovoRegistroId: () => 'teste',
         dbCloud: {
             collection: () => ({ doc: () => ({}) }),
@@ -130,8 +132,12 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
         assert.match(campo('retorno').textContent, /inteiro positivo/);
     }
     preencher('prazo', '1');
+    assert.equal(avisos.length, 0);
     enviar();
+    assert.deepEqual(avisos, [{ texto: 'Salvando teste de opacidade no banco…', cor: '#0d6efd' }]);
     await aguardar();
+    assert.deepEqual(avisos.at(-1), { texto: 'Teste de opacidade salvo com sucesso.', cor: '#198754' });
+    assert.equal(campo('retorno').textContent, avisos.at(-1).texto);
     assert.equal(dados.opacidade[0].validade, '2025-01-01');
     assert.equal('prazo' in dados.opacidade[0], false);
     assert.equal(campo('prazo').value, '');
@@ -154,6 +160,22 @@ test('formulário aceita data manual e calcula o vencimento em dias sem salvar a
     await aguardar();
     assert.equal(dados.opacidade[1].dataTeste, '2025-03-01');
     assert.equal(dados.opacidade[1].validade, '2025-03-31');
+
+    const transacao = app.dbCloud.runTransaction;
+    app.dbCloud.runTransaction = async () => { throw Object.assign(new Error('Sem conexão'), { code: 'unavailable' }); };
+    preencher('placa', 'ABC1D23');
+    preencher('resultado', 'reprovado');
+    preencher('dataTeste', '01/04/2025');
+    const inicioFalha = avisos.length;
+    enviar();
+    await aguardar();
+    assert.deepEqual(avisos.slice(inicioFalha).map(a => a.cor), ['#0d6efd', '#dc3545']);
+    assert.match(avisos.at(-1).texto, /Não foi possível salvar o teste de opacidade/);
+    assert.equal(campo('retorno').textContent, avisos.at(-1).texto);
+    assert.equal(campo('dataTeste').value, '01/04/2025');
+    assert.equal(campo('campos').disabled, false);
+    assert.equal(dados.opacidade.length, 2);
+    app.dbCloud.runTransaction = transacao;
 
     preencher('placa', 'ABC1D23');
     preencher('dataTeste', '01042025');

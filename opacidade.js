@@ -199,6 +199,10 @@
         campo('retorno').textContent = texto;
         campo('retorno').classList.toggle('text-danger', erro);
     };
+    function avisarGravacao(texto, cor) {
+        mensagem(texto, cor === '#dc3545');
+        if (typeof statusNuvem === 'function') statusNuvem(texto, cor);
+    }
     function abrir() {
         if (!podeAcessar()) return;
         const painel = el('fmPainelOpacidade');
@@ -341,29 +345,41 @@
         const sessao = usuarioLogado;
         const antes = testes();
         salvando = true;
-        mensagem(operacao === 'excluir' ? 'Excluindo teste…' : 'Salvando teste…');
+        if (operacao === 'excluir') mensagem('Excluindo teste…');
+        else avisarGravacao('Salvando teste de opacidade no banco…', '#0d6efd');
         render();
+        let retorno, falhou = false;
         try {
-            const lista = await salvamentoDados(operacao, teste);
-            if (usuarioLogado !== sessao) return;
-            if (testes() === antes) dados()[MODULO] = lista;
-            if (operacao !== 'excluir') {
-                // Não deixe um filtro anterior esconder o teste que acabou de ser salvo.
-                if (!historicoFiltrado(hoje()).some(t => t._rid === teste._rid)) limparFiltros();
-                pagina = null;
-                lembrarEntrada();
+            let lista;
+            try {
+                lista = await salvamentoDados(operacao, teste);
+            } catch (erro) {
+                if (usuarioLogado !== sessao || !campo('form')) return;
+                console.error('Opacidade:', erro);
+                falhou = true;
+                const acao = operacao === 'excluir' ? 'excluir' : 'salvar';
+                const detalhe = erro?.code === 'permission-denied' ? 'Sem permissão no banco.' :
+                    (erro?.code ? 'Verifique a conexão e tente novamente.' : (erro?.message || 'Tente novamente.'));
+                retorno = `Não foi possível ${acao} o teste de opacidade. ${detalhe}`;
             }
-            if (operacao !== 'excluir' || edicao?._rid === teste._rid) limpar();
-            mensagem(operacao === 'excluir' ? 'Teste excluído.' : 'Teste salvo.');
-        } catch (erro) {
             if (usuarioLogado !== sessao || !campo('form')) return;
-            console.error('Opacidade:', erro);
-            mensagem(erro?.code === 'permission-denied' ? 'Sem permissão para gravar os testes no banco.' :
-                (erro?.code ? 'Não foi possível gravar no banco. Verifique a conexão e tente novamente.' : (erro?.message || 'Não foi possível gravar o teste.')), true);
+            if (!falhou) {
+                if (testes() === antes) dados()[MODULO] = lista;
+                if (operacao !== 'excluir') {
+                    // Não deixe um filtro anterior esconder o teste que acabou de ser salvo.
+                    if (!historicoFiltrado(hoje()).some(t => t._rid === teste._rid)) limparFiltros();
+                    pagina = null;
+                    lembrarEntrada();
+                }
+                if (operacao !== 'excluir' || edicao?._rid === teste._rid) limpar();
+                retorno = operacao === 'excluir' ? 'Teste excluído.' : 'Teste de opacidade salvo com sucesso.';
+            }
         } finally {
             salvando = false;
             render();
         }
+        if (operacao === 'excluir') mensagem(retorno, falhou);
+        else avisarGravacao(retorno, falhou ? '#dc3545' : '#198754');
     }
     function salvar(evento) {
         evento.preventDefault();
